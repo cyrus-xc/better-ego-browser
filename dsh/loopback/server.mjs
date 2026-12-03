@@ -9,6 +9,12 @@ import { pathToFileURL } from 'node:url';
 
 export const ACTIONS = ['health','spaces','create','navigate','snapshot','click','fill','screenshot','finish'];
 const pluginVersion = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+export function officialCliPath(platform = process.platform, home = homedir()) {
+  if (platform === 'darwin') return path.posix.join(home, '.local/bin/ego-browser');
+  if (platform === 'win32') return path.win32.join(home, '.local/share/ego/active_version_dir/ego-browser.exe');
+  throw new Error('The official ego lite bridge supports macOS and Windows.');
+}
+
 export function validate(body) {
   if (!body || typeof body !== 'object' || !ACTIONS.includes(body.action)) throw Error('Unsupported action');
   const pick = { action: body.action };
@@ -48,7 +54,12 @@ export async function runOfficial(request, { cli, signal, artifactDir }) {
     const moduleUrl = new URL('./browser-action.mjs', import.meta.url).href;
     await writeFile(script, 'const fs=await import("node:fs/promises");\nlet reply;try{const {dispatch}=await import('+JSON.stringify(moduleUrl)+');reply={ok:true,result:await dispatch(JSON.parse('+JSON.stringify(JSON.stringify(payload))+'))};}catch(error){reply={ok:false,error:error.message};}\nawait fs.writeFile('+JSON.stringify(resultFile)+',JSON.stringify(reply),"utf8");\n', 'utf8');
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/KEY|PASSWORD|SECRET|TOKEN/i.test(key)));
-    await new Promise((resolve, reject) => execFile(cli, ['nodejs','-e', "await import('"+pathToFileURL(script).href+"')"], { windowsHide: true, encoding: 'utf8', env, timeout: 45000, maxBuffer: 4*1024*1024, signal }, (error, out, err) => {
+    const entry = 'await import(' + JSON.stringify(pathToFileURL(script).href) + ')';
+    await new Promise((resolve, reject) => execFile(cli, ['nodejs','-e', entry], { windowsHide: true, encoding: 'utf8', env, timeout: 45000, maxBuffer: 4*1024*1024, signal }, (error, out, err) => {
+      if (error?.code === 'ENOENT') {
+        reject(new Error(`Official ego-browser CLI not found at ${cli}. Open ego lite and complete its first-run setup.`));
+        return;
+      }
       if (error) { reject(new Error('Official CLI failed: '+(err || out || error.message).slice(-1800))); return; }
       resolve(out);
     }));
@@ -61,9 +72,8 @@ export async function runOfficial(request, { cli, signal, artifactDir }) {
 }
 export async function startBridge(options = {}) {
   const token = randomBytes(32).toString('base64url');
-  const cli = options.cli || path.join(homedir(), '.local/share/ego/active_version_dir/ego-browser.exe');
   const artifactDir = options.artifactDir || path.join(homedir(),'Desktop','ego-loopback-artifacts');
-  const run = options.run || (request => runOfficial(request, { cli, artifactDir }));
+  const run = options.run || (request => runOfficial(request, { cli: options.cli || officialCliPath(), artifactDir }));
   const spaces = new Set(options.initialSpaces || []);
   let queue = Promise.resolve(), closed = false;
   const server = http.createServer(async (req, res) => {

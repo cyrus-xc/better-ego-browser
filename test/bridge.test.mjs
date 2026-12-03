@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {startBridge,requestBridge,validate} from '../dsh/loopback/server.mjs';
+import {officialCliPath,startBridge,requestBridge,validate} from '../dsh/loopback/server.mjs';
+
+test('desktop hosts resolve the installed CLI independently of PATH', () => {
+  assert.equal(officialCliPath('darwin', '/Users/Mac User'), '/Users/Mac User/.local/bin/ego-browser');
+  assert.equal(officialCliPath('win32', 'C:\\Users\\Win User'), 'C:\\Users\\Win User\\.local\\share\\ego\\active_version_dir\\ego-browser.exe');
+  assert.throws(() => officialCliPath('linux', '/home/user'), /supports macOS and Windows/);
+});
+
 test('loopback rejects unauthenticated, browser-origin and foreign-space requests',async()=>{
   let invoked=0;
   const bridge=await startBridge({run:async request=>{invoked++;return request.action==='create'?{spaceId:7}:request.action==='spaces'?{coverage:'recent-tab-titles',spaces:[{id:0,recentTabTitles:['Example']}]}:{finished:true};}});

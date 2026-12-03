@@ -1,7 +1,7 @@
 {
   "name": "@cyrusxc5/better-ego-browser",
-  "version": "0.3.6",
-  "description": "better-ego-browser: connect DeepSeek Harness to the official Windows ego lite app over authenticated loopback HTTP",
+  "version": "0.4.0",
+  "description": "Connect DeepSeek Harness to the official ego lite app on macOS and Windows over authenticated loopback HTTP",
   "type": "module",
   "main": "./dsh/plugin.mjs",
   "exports": {

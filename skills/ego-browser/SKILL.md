@@ -2,7 +2,7 @@
 name: ego-browser
 description: Use the ego_loopback_browser tool to inspect open-tab summaries, browse, click, fill forms and capture screenshots through the installed official ego lite browser over authenticated loopback HTTP.
 metadata:
-  version: "0.3.6"
+  version: "0.4.0"
   transport: "authenticated-loopback-http"
 ---
 
