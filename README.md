@@ -1,4 +1,4 @@
-# Windows端最还原官方ego-lite使用体验的DSH插件
+# 最还原官方ego-lite使用体验的DSH插件（Windows & MAC）
 
 **简体中文** | [English](README.en.md)
 
@@ -23,16 +23,16 @@
 
 | 方案 | 浏览器后端 | DSH 接入方式 | 优势 |
 | --- | --- | --- | --- |
-| **🚀 better-ego-browser** | 本机安装的官方 Windows ego lite | 带认证的 loopback HTTP → 宿主侧官方 CLI | ✅ 无需重新导入登录态；✅ 浏览器操作无需提权；✅ 官方应用、登录环境与任务空间的体验和原生接入一致 |
-| [Fisfzy/dsh-ego-browser](https://github.com/Fisfzy/dsh-ego-browser/tree/feb87d60d8fc16349a0373de5209b6f35032b741) | 内置 `ego-linux` 移植 runtime，连接 Chrome/Chromium | Node runtime 与结构化工具 | ⚠️ 独立 profile，需要为这套环境准备登录态或做导入；不是本机官方 Windows ego lite 应用 |
+| **🚀 better-ego-browser** | 本机安装的官方ego(lite）浏览器 | 带认证的 loopback HTTP → 宿主侧官方 CLI | ✅ 无需重新导入登录态；✅ 浏览器操作无需提权；✅ 官方应用、登录环境与任务空间的体验和原生接入一致 |
+| [Fisfzy/dsh-ego-browser](https://github.com/Fisfzy/dsh-ego-browser/tree/feb87d60d8fc16349a0373de5209b6f35032b741) | 内置 `ego-linux` 移植 runtime，连接 Chrome/Chromium | Node runtime 与结构化工具 | ⚠️ 独立 profile，需要为这套环境准备登录态或做导入；不是本机官方ego(lite）浏览器 |
 | [Da1dr1em/dsh-ego-browser](https://github.com/Da1dr1em/dsh-ego-browser/tree/25ab028307072e2745fbab3764b234aa893a71c5) | `ego-windows-host` 桥接宿主，后端 Edge/Chrome | 宿主侧 CLI，stdin/stdout 管道传递脚本 | ⚠️ 需要额外准备桥接宿主及独立 profile；默认使用 CDP 端口 9522 |
-| [官方 DSH Skill 适配器](https://github.com/citrolabs/ego-lite/blob/bacaece43900e8ca68eea3b6f1663835ea38df9e/plugins/ego/dsh/src/index.js) | 官方 ego lite | Skill 引导模型执行 CLI 命令 | ⚠️ Windows 沙箱中直接连接 CLI bootstrap 可能需要额外权限 |
+| [官方 DSH Skill 适配器](https://github.com/citrolabs/ego-lite/blob/bacaece43900e8ca68eea3b6f1663835ea38df9e/plugins/ego/dsh/src/index.js) | 官方 ego lite | Skill 引导模型执行 CLI 命令 | ⚠️ DSH的安全沙箱中直接连接 CLI bootstrap 可能需要额外权限 |
 
 **直接继续使用官方应用，不需要额外完成这次环境迁移。** 网站本身的登录有效期和授权要求仍由官方应用与网站处理。
 
 ## 安装
 
-先安装 [官方 Windows ego lite](https://lite.ego.app/)，完成首次启动，并在需要使用的 profile 中登录网站。需要 DSH `0.2.0-rc.1` 或更新版本、Node.js 22 或更新版本，以及可用的 Windows 桌面环境。
+先安装 [官方的ego lite](https://lite.ego.app/)，完成首次启动，并在需要使用的 profile 中登录网站。需要 DSH `0.2.0-rc.1` 或更新版本、Node.js 22 或更新版本，以及可用的 Windows 桌面环境。
 
 ### 从源码安装
 
