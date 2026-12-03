@@ -2,8 +2,6 @@
 
 **简体中文** | [English](README.en.md)
 
-**better-ego-browser** · Windows 桌面版 · 社区维护 · 连接 [官方 ego lite](https://lite.ego.app/)
-
 ## 直接用上你已经登录的官方浏览器
 
 - 🔐 **无需重新导入登录态。** 继续使用官方 ego lite 中已有的 profile 和网站登录环境，切换到 DSH 不用再搬一次 Cookie。
@@ -11,13 +9,11 @@
 - ✅ **浏览器操作无需提权。** DSH 通过带认证的本机 loopback HTTP 调用浏览器，不需要为每一轮操作把 shell 切换到完整访问模式。
 - ⚡ **保留 ego-browser 闪电般的浏览与操作体验。** 导航、语义快照、点击、填写、截图都交给官方 ego-browser。像使用 Codex、Claude Code 的原生接入一样，描述目标就能开始。
 
-面向 Windows 官方 ego lite 桌面版；macOS、Linux 暂未适配。
+面向 Windows 和 Mac 端的官方 ego lite 浏览器。
 
 ## 演示
 
 ![Windows 官方 ego lite 中，用户空间与 DSH 创建的仓库任务空间共存](docs/images/ego-lite-windows-spaces.png)
-
-图中是官方 Windows ego lite 的空间总览。仓库页面截图由 DSH 调用 `ego_loopback_browser` 获取：**创建独立空间 → 打开本仓库 → 截图**。
 
 ## 与其他实现的区别
 
@@ -99,7 +95,7 @@ DSH /ego-browser
   → ego_loopback_browser
   → 127.0.0.1 随机端口 + Bearer 认证
   → 插件宿主侧的官方 ego-browser CLI
-  → 官方 Windows ego lite
+  → 官方 Windows/Mac ego lite
 ```
 
 loopback 负责 DSH 到宿主代理的通信，官方 CLI 与浏览器之间的原生 IPC 仍由官方实现完成。浏览器调用无需放宽 DSH shell 的权限；DSH 其他工具的权限规则保持原样。
