@@ -92,9 +92,9 @@ dsh plugin --profile desktop add @cyrusxc5/better-ego-browser
 - **Standard（Native）模式**：模型直接调用 `ego_loopback_browser`，由 DSH 插件宿主通过认证 loopback 执行；在默认的 `workspace-write` + `ask` 下无需任何审批或提权。
 - **PTC（`run_code`）模式**：`run_code` 内通过 `await tools.ego_loopback_browser(...)` 调用，工具本体仍通过 RPC 在非受限插件宿主进程执行（无需提权），可在单次 `run_code` 中合并多个连续步骤并通过 `inspect(...)` 查看截图。
 - **Chat 模式（DSH `0.3.0-rc.2+`）**：该预设默认仅开放 `web_search` 与 `web_fetch`，不暴露第三方工具；请切换到 **Standard** 或 **PTC** 模式使用 `/ego-browser`。
-- **Windows 上 PTC 模式反复弹出 `danger-full-access` 审批 / `EPERM: operation not permitted, lstat 'C:\'`**：这是 DSH 的 Windows Low-IL ACL 沙箱在启动 `run_code` worker 进程时，与盘符根目录（如 `C:\`）上由其他 AppContainer 工具写入的外部包 SID（`S-1-15-2-*`）ACE 冲突所致，并非 `ego_loopback_browser` 需要提权。
+- **Windows 上 PTC 模式反复弹出 `danger-full-access` 审批 / `EPERM: operation not permitted, lstat 'C:\'`**：这是 DSH 的 Windows Low-IL ACL 沙箱在启动 `run_code` worker 进程时，与盘符根目录（如 `C:\`、`D:\`、`E:\`）或 `C:\Users` 上由其他 AppContainer 工具写入的外部包 SID（`S-1-15-2-*`）ACE 冲突所致，并非 `ego_loopback_browser` 需要提权。
   - **立即解决（无需修改系统 ACL）**：将会话预设切换为 **Standard**，即可立即恢复 0 审批执行。
-  - **恢复受限 PTC 沙箱**：在具备管理员权限的前提下检查并移除盘符根目录（如 `C:\`）上冲突的外部 AppContainer `S-1-15-2-*` ACE。
+  - **自助排查与恢复受限 PTC 沙箱**：可在自己的终端中以只读方式运行 `icacls C:\` 和 `icacls C:\Users`，确认是哪个第三方 AppContainer 应用写入了 `S-1-15-2-*` 条目后再决定是否移除；若你仍在使用该应用的沙箱功能，请勿盲目删除其 ACE。
 
 <details>
 <summary>🔧 连接方式</summary>

@@ -18,6 +18,8 @@ test('/ego-browser resolves to loopback-only instructions with no CLI fallback',
   assert.match(skill.content,/Chat mode/);
   assert.match(skill.content,/lstat 'C:\\'/);
   assert.match(skill.content,/S-1-15-2-\*/);
+  assert.match(skill.content,/icacls C:\\/);
+  assert.match(skill.content,/C:\\Users/);
   assert.doesNotMatch(skill.content,/ego-browser nodejs|ego-browser skill/);
   assert.equal(skill.path,undefined);
   assert.equal(skill.resourceBase,undefined);
