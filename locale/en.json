@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Better ego browser",
+    "description": "Operate the installed official ego lite app on macOS and Windows over authenticated loopback HTTP without shell privilege escalation."
+  }
+}

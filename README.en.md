@@ -26,7 +26,7 @@
 
 ## Installation
 
-Install [official ego lite for](https://lite.ego.app/), complete its initial setup, and sign into the websites you need in the appropriate profile. Requires DSH `0.2.0-rc.1` or later, Node.js 22 or later.
+Install [official ego lite](https://lite.ego.app/), complete its initial setup, and sign into the websites you need in the appropriate profile. Supports DSH `0.2.0-rc.1` – `0.3.x` (and newer compatible releases) and Node.js 22 or later on macOS and Windows.
 
 ### Install from source
 
@@ -84,6 +84,15 @@ No manual HTTP address, port, or authentication token configuration is needed. S
 Each browsing goal uses one isolated space, which is finished on success. Operations stop if the user takes control or an error occurs, leaving the space available for follow-up.
 
 `spaces` returns space summaries and recent titles, not a complete list of tabs or URLs. Arbitrary host JavaScript, raw CDP, uploads, and downloads are not exposed. The everyday browsing experience and the full CLI's API coverage are distinct.
+
+## DSH preset modes & troubleshooting (0.2.x – 0.3.x)
+
+- **Standard (Native) mode**: the model invokes `ego_loopback_browser` directly in the DSH plugin host over authenticated loopback HTTP — zero approval prompts and zero sandbox escalations under `workspace-write` + `ask`.
+- **PTC (`run_code`) mode**: invoke `await tools.ego_loopback_browser(...)` inside `run_code`. The tool itself still executes in the unconfined plugin host over RPC; sequential actions can be batched in a single `run_code` call and screenshots returned via `inspect(...)`.
+- **Chat mode (DSH `0.3.0-rc.2+`)**: intentionally allowlists only `web_search` and `web_fetch`, so third-party tools like `ego_loopback_browser` are hidden. Switch to **Standard** or **PTC** mode to use `/ego-browser`.
+- **Windows PTC prompts for `danger-full-access` / `EPERM: operation not permitted, lstat 'C:\'`**: this occurs during DSH `run_code` worker startup when Windows Low-IL ACL confinement encounters a foreign AppContainer package SID (`S-1-15-2-*`) ACE on the drive root (for example left by another AppContainer-based sandbox) — it is not caused by `ego_loopback_browser`.
+  - **Immediate workaround (no OS changes)**: switch the session preset to **Standard** for zero-approval browser execution.
+  - **Restoring confined PTC**: with administrator rights, inspect and remove the conflicting foreign `S-1-15-2-*` AppContainer ACE on the drive root (e.g. `C:\`).
 
 <details>
 <summary>🔧 Connection architecture</summary>

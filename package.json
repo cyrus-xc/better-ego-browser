@@ -1,16 +1,22 @@
 {
   "name": "@cyrusxc5/better-ego-browser",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Connect DeepSeek Harness to the official ego lite app on macOS and Windows over authenticated loopback HTTP",
   "type": "module",
   "main": "./dsh/plugin.mjs",
+  "icon": "./skills/ego-browser/assets/logo.png",
   "exports": {
     ".": "./dsh/plugin.mjs",
     "./dsh": "./dsh/plugin.mjs",
+    "./locale/*.json": "./locale/*.json",
+    "./dsh/locale/*.json": "./locale/*.json",
+    "./icon": "./skills/ego-browser/assets/logo.png",
+    "./dsh/icon": "./skills/ego-browser/assets/logo.png",
     "./package.json": "./package.json"
   },
   "files": [
     "dsh",
+    "locale",
     "skills",
     "docs/images",
     "docs/demo.json",
@@ -55,7 +61,7 @@
   },
   "license": "MIT",
   "peerDependencies": {
-    "@deepseek-ai/dsh-mcp-client": ">=0.2.0-rc.1 || >=0.2.1-0 || >=0.2.2-0"
+    "@deepseek-ai/dsh-mcp-client": ">=0.2.0-rc.1 || >=0.2.1-0 || >=0.2.2-0 || >=0.3.0-0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-mcp-client": {

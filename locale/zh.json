@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Better ego browser",
+    "description": "通过带认证的本机 loopback HTTP 直接操作已安装的官方 ego lite 浏览器（macOS 与 Windows），无需放宽 shell 沙箱权限。"
+  }
+}
