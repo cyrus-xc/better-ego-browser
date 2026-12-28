@@ -7,12 +7,74 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const ACTIONS = ['health','spaces','create','navigate','snapshot','click','fill','screenshot','finish'];
+export const ACTIONS = [
+  'health',
+  'spaces',
+  'create',
+  'navigate',
+  'snapshot',
+  'click',
+  'fill',
+  'hover',
+  'mouse_click',
+  'mouse_move',
+  'mouse_drag',
+  'mouse_wheel',
+  'press',
+  'type_text',
+  'screenshot',
+  'finish',
+];
+
+export const BUTTONS = ['left', 'middle', 'right'];
+
 const pluginVersion = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+
 export function officialCliPath(platform = process.platform, home = homedir()) {
   if (platform === 'darwin') return path.posix.join(home, '.local/bin/ego-browser');
   if (platform === 'win32') return path.win32.join(home, '.local/share/ego/active_version_dir/ego-browser.exe');
   throw new Error('The official ego lite bridge supports macOS and Windows.');
+}
+
+function finiteInRange(value, min, max, message) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+    throw Error(message);
+  }
+  return value;
+}
+
+function intInRange(value, min, max, message) {
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw Error(message);
+  }
+  return value;
+}
+
+function validateBoolean(value, message) {
+  if (typeof value !== 'boolean') throw Error(message);
+  return value;
+}
+
+function validateSelector(value) {
+  if (typeof value !== 'string' || !value || value.length > 2000) {
+    throw Error('Provide a selector from the latest snapshot');
+  }
+  return value;
+}
+
+function validateButton(value) {
+  if (!BUTTONS.includes(value)) throw Error('button must be left, middle, or right');
+  return value;
+}
+
+function validatePosition(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw Error('position must be an object with numeric x and y');
+  }
+  return {
+    x: finiteInRange(value.x, 0, 100000, 'position.x must be a number between 0 and 100000'),
+    y: finiteInRange(value.y, 0, 100000, 'position.y must be a number between 0 and 100000'),
+  };
 }
 
 export function validate(body) {
@@ -20,27 +82,141 @@ export function validate(body) {
   const pick = { action: body.action };
   if (body.action === 'health' || body.action === 'spaces') return pick;
   if (body.action === 'create') {
-    if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 100) throw Error('Provide a goal name of 1–100 characters');
-    pick.name = body.name; return pick;
+    if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 100) {
+      throw Error('Provide a goal name of 1–100 characters');
+    }
+    pick.name = body.name;
+    return pick;
   }
+
   if (!Number.isSafeInteger(body.spaceId) || body.spaceId < 0) throw Error('Provide the existing spaceId');
   pick.spaceId = body.spaceId;
+
+  if (body.action === 'finish') return pick;
+
   if (body.action === 'navigate') {
     const url = new URL(body.url);
-    if (!['http:','https:'].includes(url.protocol) && url.href !== 'about:blank') throw Error('Only HTTP, HTTPS and about:blank navigation is allowed');
+    if (!['http:', 'https:'].includes(url.protocol) && url.href !== 'about:blank') {
+      throw Error('Only HTTP, HTTPS and about:blank navigation is allowed');
+    }
     if (url.username || url.password) throw Error('Credentials in URLs are unsupported');
     pick.url = url.href;
+    return pick;
   }
-  if (['click','fill'].includes(body.action)) {
-    if (typeof body.selector !== 'string' || !body.selector || body.selector.length > 2000) throw Error('Provide a selector from the latest snapshot');
-    pick.selector = body.selector;
+
+  if (body.action === 'snapshot' || body.action === 'screenshot') {
+    if (body.fullPage !== undefined) {
+      pick.fullPage = validateBoolean(body.fullPage, 'fullPage must be a boolean');
+    }
+    return pick;
   }
+
+  if (body.action === 'click') {
+    pick.selector = validateSelector(body.selector);
+    if (body.button !== undefined) pick.button = validateButton(body.button);
+    if (body.clickCount !== undefined) pick.clickCount = intInRange(body.clickCount, 1, 3, 'clickCount must be an integer between 1 and 3');
+    if (body.delay !== undefined) pick.delay = finiteInRange(body.delay, 0, 2000, 'delay must be a number between 0 and 2000');
+    if (body.position !== undefined) pick.position = validatePosition(body.position);
+    if (body.force !== undefined) pick.force = validateBoolean(body.force, 'force must be a boolean');
+    if (body.timeout !== undefined) pick.timeout = intInRange(body.timeout, 100, 30000, 'timeout must be an integer between 100 and 30000');
+    return pick;
+  }
+
   if (body.action === 'fill') {
+    pick.selector = validateSelector(body.selector);
     if (typeof body.text !== 'string' || body.text.length > 16000) throw Error('Text limit exceeded');
     pick.text = body.text;
+    if (body.timeout !== undefined) pick.timeout = intInRange(body.timeout, 100, 30000, 'timeout must be an integer between 100 and 30000');
+    return pick;
   }
+
+  if (body.action === 'hover') {
+    pick.selector = validateSelector(body.selector);
+    if (body.position !== undefined) pick.position = validatePosition(body.position);
+    if (body.force !== undefined) pick.force = validateBoolean(body.force, 'force must be a boolean');
+    if (body.timeout !== undefined) pick.timeout = intInRange(body.timeout, 100, 30000, 'timeout must be an integer between 100 and 30000');
+    return pick;
+  }
+
+  if (body.action === 'mouse_click') {
+    pick.x = finiteInRange(body.x, 0, 100000, 'x must be a number between 0 and 100000');
+    pick.y = finiteInRange(body.y, 0, 100000, 'y must be a number between 0 and 100000');
+    if (body.button !== undefined) pick.button = validateButton(body.button);
+    if (body.clickCount !== undefined) pick.clickCount = intInRange(body.clickCount, 1, 3, 'clickCount must be an integer between 1 and 3');
+    if (body.delay !== undefined) pick.delay = finiteInRange(body.delay, 0, 2000, 'delay must be a number between 0 and 2000');
+    return pick;
+  }
+
+  if (body.action === 'mouse_move') {
+    pick.x = finiteInRange(body.x, 0, 100000, 'x must be a number between 0 and 100000');
+    pick.y = finiteInRange(body.y, 0, 100000, 'y must be a number between 0 and 100000');
+    if (body.steps !== undefined) pick.steps = intInRange(body.steps, 1, 50, 'steps must be an integer between 1 and 50');
+    return pick;
+  }
+
+  if (body.action === 'mouse_drag') {
+    pick.x = finiteInRange(body.x, 0, 100000, 'x must be a number between 0 and 100000');
+    pick.y = finiteInRange(body.y, 0, 100000, 'y must be a number between 0 and 100000');
+    pick.toX = finiteInRange(body.toX, 0, 100000, 'toX must be a number between 0 and 100000');
+    pick.toY = finiteInRange(body.toY, 0, 100000, 'toY must be a number between 0 and 100000');
+    if (body.button !== undefined) pick.button = validateButton(body.button);
+    pick.steps = body.steps === undefined
+      ? 10
+      : intInRange(body.steps, 1, 50, 'steps must be an integer between 1 and 50');
+    return pick;
+  }
+
+  if (body.action === 'mouse_wheel') {
+    pick.deltaX = body.deltaX === undefined
+      ? 0
+      : finiteInRange(body.deltaX, -20000, 20000, 'deltaX must be a number between -20000 and 20000');
+    pick.deltaY = body.deltaY === undefined
+      ? 0
+      : finiteInRange(body.deltaY, -20000, 20000, 'deltaY must be a number between -20000 and 20000');
+    if (pick.deltaX === 0 && pick.deltaY === 0) {
+      throw Error('Provide a non-zero deltaX or deltaY');
+    }
+    const hasCoords = body.x !== undefined || body.y !== undefined;
+    const hasSelector = body.selector !== undefined;
+    if (hasCoords && hasSelector) {
+      throw Error('Provide either selector or x/y for mouse_wheel, not both');
+    }
+    if (hasCoords) {
+      if (body.x === undefined || body.y === undefined) {
+        throw Error('Provide both x and y when targeting coordinates for mouse_wheel');
+      }
+      pick.x = finiteInRange(body.x, 0, 100000, 'x must be a number between 0 and 100000');
+      pick.y = finiteInRange(body.y, 0, 100000, 'y must be a number between 0 and 100000');
+    }
+    if (hasSelector) {
+      pick.selector = validateSelector(body.selector);
+    }
+    if (body.force !== undefined) pick.force = validateBoolean(body.force, 'force must be a boolean');
+    if (body.timeout !== undefined) pick.timeout = intInRange(body.timeout, 100, 30000, 'timeout must be an integer between 100 and 30000');
+    return pick;
+  }
+
+  if (body.action === 'press') {
+    if (typeof body.key !== 'string' || !body.key.trim() || body.key.length > 64) {
+      throw Error('Provide a key or shortcut chord of 1–64 characters');
+    }
+    pick.key = body.key;
+    if (body.delay !== undefined) pick.delay = finiteInRange(body.delay, 0, 2000, 'delay must be a number between 0 and 2000');
+    return pick;
+  }
+
+  if (body.action === 'type_text') {
+    if (typeof body.text !== 'string' || body.text.length < 1 || body.text.length > 16000) {
+      throw Error('Provide text of 1–16000 characters');
+    }
+    pick.text = body.text;
+    if (body.delay !== undefined) pick.delay = finiteInRange(body.delay, 0, 500, 'delay must be a number between 0 and 500');
+    return pick;
+  }
+
   return pick;
 }
+
 export async function runOfficial(request, { cli, signal, artifactDir }) {
   const dir = await mkdtemp(path.join(tmpdir(), 'ego-loopback-round-'));
   try {
@@ -70,6 +246,7 @@ export async function runOfficial(request, { cli, signal, artifactDir }) {
     return result;
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
+
 export async function startBridge(options = {}) {
   const token = randomBytes(32).toString('base64url');
   const artifactDir = options.artifactDir || path.join(homedir(),'Desktop','ego-loopback-artifacts');
@@ -98,7 +275,9 @@ export async function startBridge(options = {}) {
       });
       queue = work.catch(() => {});
       try { send(200,{ ok:true,result:await work }); } catch(error) { send(400,{ok:false,error:error.message}); }
-    } catch { send(400,{error:'Invalid request'}); }
+    } catch (error) {
+      send(400, { ok: false, error: error instanceof SyntaxError ? 'Invalid JSON request' : (error?.message || 'Invalid request') });
+    }
   });
   server.requestTimeout = 10000;
   await new Promise((resolve,reject) => { server.once('error',reject); server.listen(0,'127.0.0.1',resolve); });
@@ -110,6 +289,7 @@ export async function startBridge(options = {}) {
     await queue;
   } };
 }
+
 export async function requestBridge(bridge, request, signal) {
   const response = await fetch(bridge.endpoint, { method:'POST', headers:{ 'Content-Type':'application/json', Authorization:'Bearer '+bridge.token }, body:JSON.stringify(request), signal: signal || AbortSignal.timeout(60000), redirect:'error' });
   const result = await response.json();

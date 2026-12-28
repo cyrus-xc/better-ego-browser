@@ -77,9 +77,11 @@ dsh plugin --profile desktop add @cyrusxc5/better-ego-browser
 | 你要做的事 | 对应操作 |
 | --- | --- |
 | 查看浏览器空间与近期标签标题 | `spaces` |
-| 打开页面、读取语义快照 | `navigate`、`snapshot` |
-| 点击与填写表单 | `click`、`fill` |
-| 获取页面截图 | `screenshot` |
+| 打开页面、读取语义快照（支持 `fullPage` 及 `viewport`/`scroll` 信息） | `navigate`、`snapshot` |
+| 点击（支持 `position`/`force`/`button`/`clickCount`/`delay`/`timeout`）、悬停与填写表单 | `click`、`hover`、`fill` |
+| Canvas / 地图 / 游戏坐标鼠标点击、移动、拖拽与滚轮滚动 | `mouse_click`、`mouse_move`、`mouse_drag`、`mouse_wheel` |
+| 按键/快捷键与焦点文本输入 | `press`、`type_text` |
+| 获取页面截图（支持 `fullPage` 及 CSS 像素 `viewport`/`scroll` 信息） | `screenshot` |
 | 创建、结束独立任务空间 | `create`、`finish` |
 | 检查浏览器连接 | `health` |
 

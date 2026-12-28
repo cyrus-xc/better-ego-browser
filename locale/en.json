@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Better ego browser",
-    "description": "Operate the installed official ego lite app on macOS and Windows over authenticated loopback HTTP without shell privilege escalation."
+    "description": "Operate the installed official ego lite app on macOS and Windows over authenticated loopback HTTP — including DOM, Canvas/coordinate mouse, wheel scrolling, keyboard input, and screenshots — without shell privilege escalation."
   }
 }

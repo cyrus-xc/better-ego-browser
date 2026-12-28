@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('node:http');
 const { createRequire, registerHooks } = require('node:module');
 const { pathToFileURL } = require('node:url');
 const fs = require('node:fs');
@@ -118,9 +119,10 @@ test('DSH ToolsService registers ego_loopback_browser in Native and PTC registri
     assert.equal(healthPayload.pluginVersion, pkg.version);
     assert.equal(healthPayload.transport, 'authenticated-loopback-http');
     assert.equal(healthPayload.bootstrap, 'official-cli-on-host');
+    assert.equal(healthPayload.arbitraryHostCode, false);
     assert.deepEqual(gates, [{ kind: 'allow' }]);
 
-    // Switch root to PtcToolRegistry and verify PTC projection
+    // Switch root to PtcToolRegistry and verify PTC projection includes all 16 actions & structured params
     removeNative();
     const mockRuntime = {
       language: 'typescript',
@@ -143,8 +145,13 @@ test('DSH ToolsService registers ego_loopback_browser in Native and PTC registri
     const step = ToolStep.capture(world.tools, fakeAgent);
     const sdkText = ptcRoot.renderSdk(step);
     assert.match(sdkText, /ego_loopback_browser:/);
-    assert.match(sdkText, /"health"/);
-    assert.match(sdkText, /"screenshot"/);
+    for (const token of [
+      '"health"', '"hover"', '"mouse_click"', '"mouse_move"', '"mouse_drag"',
+      '"mouse_wheel"', '"press"', '"type_text"', '"screenshot"',
+      'toX?:', 'deltaY?:', 'position?:', 'force?:', 'fullPage?:', 'key?:',
+    ]) {
+      assert.ok(sdkText.includes(token), `Expected PTC SDK declaration to include ${token}`);
+    }
 
     // Unload plugin cleanly
     await pluginFork.dispose();
@@ -157,7 +164,111 @@ test('DSH ToolsService registers ego_loopback_browser in Native and PTC registri
   }
 });
 
-test('DSH live ego lite E2E cycle through real ToolsService completes with zero approvals', {
+const TEST_PAGE_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Better Ego Browser Interactive Fixture</title>
+<style>
+  html, body { margin: 0; padding: 0; font-family: sans-serif; height: 2600px; }
+  #board { position: fixed; left: 40px; top: 40px; width: 400px; height: 200px; border: 1px solid #222; background: #f4f7fb; z-index: 2; }
+  #hud { position: fixed; left: 40px; top: 255px; width: 400px; background: #fff; }
+  #panel { margin-left: 470px; padding-top: 20px; width: 420px; }
+  #overlay-wrap { position: relative; width: 160px; height: 44px; margin: 12px 0; }
+  #under-btn { width: 160px; height: 44px; }
+  #blocker { position: absolute; inset: 0; background: rgba(255, 0, 0, 0.25); z-index: 5; }
+  #scroll-box { width: 260px; height: 110px; overflow-y: auto; border: 1px solid #444; margin: 12px 0; }
+  #scroll-inner { height: 700px; padding: 8px; }
+  #bottom-marker { position: absolute; top: 2450px; left: 40px; }
+</style>
+</head>
+<body>
+  <canvas id="board" width="400" height="200"></canvas>
+  <div id="hud">
+    <p>Canvas: <span id="canvas-log">idle</span></p>
+    <p>Hover: <span id="hover-log">idle</span></p>
+    <p>OverlayBtn: <span id="btn-log">idle</span></p>
+    <p>BoxScroll: <span id="box-scroll">0</span></p>
+    <p>Key: <span id="key-log">idle</span></p>
+    <p>Input: <span id="input-log"></span></p>
+  </div>
+  <div id="panel">
+    <button id="hover-btn" type="button">Hover Me</button>
+    <div id="overlay-wrap">
+      <button id="under-btn" type="button">Covered Action</button>
+      <div id="blocker">Blocking Overlay</div>
+    </div>
+    <div id="scroll-box">
+      <div id="scroll-inner">Scrollable inner container</div>
+    </div>
+    <input id="text-input" type="text" placeholder="Type here" />
+  </div>
+  <div id="bottom-marker">BOTTOM_OF_FULL_PAGE</div>
+<script>
+  const canvas = document.getElementById('board');
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#dde9ff';
+  ctx.fillRect(0, 0, 400, 200);
+  const canvasLog = document.getElementById('canvas-log');
+  const events = [];
+  let dragStart = null;
+  let movedWhileDown = 0;
+
+  function rel(e) {
+    const r = canvas.getBoundingClientRect();
+    return [Math.round(e.clientX - r.left), Math.round(e.clientY - r.top)];
+  }
+  canvas.addEventListener('mousedown', e => {
+    dragStart = rel(e);
+    movedWhileDown = 0;
+  });
+  canvas.addEventListener('mousemove', e => {
+    const [x, y] = rel(e);
+    if (dragStart) movedWhileDown++;
+    else if (events[events.length - 1] !== 'move:' + x + ',' + y) {
+      // record explicit mouse_move without spamming
+      canvas.dataset.lastMove = x + ',' + y;
+    }
+  });
+  canvas.addEventListener('mouseup', e => {
+    if (!dragStart) return;
+    const end = rel(e);
+    if (movedWhileDown > 0 && (end[0] !== dragStart[0] || end[1] !== dragStart[1])) {
+      events.push('drag:' + dragStart[0] + ',' + dragStart[1] + '->' + end[0] + ',' + end[1]);
+      canvasLog.textContent = events.join(' | ');
+    }
+    dragStart = null;
+  });
+  canvas.addEventListener('click', e => {
+    const [x, y] = rel(e);
+    events.push('click:' + x + ',' + y);
+    canvasLog.textContent = events.join(' | ');
+  });
+
+  document.getElementById('hover-btn').addEventListener('mouseenter', () => {
+    document.getElementById('hover-log').textContent = 'hovered';
+  });
+  document.getElementById('overlay-wrap').addEventListener('click', () => {
+    document.getElementById('btn-log').textContent = 'forced-clicked';
+  });
+  const box = document.getElementById('scroll-box');
+  box.addEventListener('scroll', () => {
+    document.getElementById('box-scroll').textContent = String(Math.round(box.scrollTop));
+  });
+  const input = document.getElementById('text-input');
+  input.addEventListener('input', () => {
+    document.getElementById('input-log').textContent = input.value;
+  });
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' || e.key === 'ArrowDown') {
+      document.getElementById('key-log').textContent = e.key;
+    }
+  });
+</script>
+</body>
+</html>`;
+
+test('DSH live ego lite E2E cycle exercises Canvas, drag, scroll, overlay force, hover, keyboard, and fullPage with zero approvals', {
   skip: (!manifestPath || process.env.EGO_LIVE_E2E !== '1')
     && 'Set DSH_TEST_SDK_MANIFEST and EGO_LIVE_E2E=1 to run live ego lite E2E',
 }, async () => {
@@ -168,16 +279,29 @@ test('DSH live ego lite E2E cycle through real ToolsService completes with zero 
   const { SkillRegistry } = await load('@deepseek-ai/dsh-skill');
   const plugin = await import('../dsh/plugin.mjs');
 
+  // Local test fixture server on 127.0.0.1
+  const fixtureServer = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(TEST_PAGE_HTML);
+  });
+  await new Promise(resolve => fixtureServer.listen(0, '127.0.0.1', resolve));
+  const fixtureUrl = `http://127.0.0.1:${fixtureServer.address().port}/`;
+
   const world = new Context();
   let createdSpaceId;
-  let screenshotPath;
+  const screenshotPaths = [];
+  const gates = [];
 
-  const invoke = async (id, args) => {
+  const invokeRaw = async (id, args) => {
     const batch = await world.tools.execute({
       calls: [{ type: 'tool_call', id, name: 'ego_loopback_browser', arguments: JSON.stringify(args) }],
       signal: AbortSignal.timeout(45000),
     });
-    const res = batch.results[0].result;
+    return batch.results[0].result;
+  };
+
+  const invoke = async (id, args) => {
+    const res = await invokeRaw(id, args);
     assert.equal(res.isError, false, `Action ${args.action} failed: ${JSON.stringify(res.content)}`);
     const textBlock = res.content.find(b => b.type === 'text');
     return { result: res, data: JSON.parse(textBlock.text) };
@@ -189,6 +313,11 @@ test('DSH live ego lite E2E cycle through real ToolsService completes with zero 
   const skillHost = world.plugin(SkillRegistry);
   await toolsHost;
   await skillHost;
+  world.on('tools/pre-execute', async (_exec, next) => {
+    const gate = await next();
+    gates.push(gate);
+    return gate;
+  });
   const removeRoot = world.tools.setRoot(new NativeToolRegistry());
   const pluginFork = world.plugin(plugin);
   await pluginFork;
@@ -196,42 +325,132 @@ test('DSH live ego lite E2E cycle through real ToolsService completes with zero 
   try {
     const health = await invoke('e2e_health', { action: 'health' });
     assert.equal(health.data.pluginVersion, pkg.version);
+    assert.equal(health.data.arbitraryHostCode, false);
 
     const spaces = await invoke('e2e_spaces', { action: 'spaces' });
     assert.equal(spaces.data.source, 'official-space-summary');
     assert.ok(Array.isArray(spaces.data.spaces));
 
-    const created = await invoke('e2e_create', { action: 'create', name: `dsh-compat-e2e-${Date.now()}` });
+    const created = await invoke('e2e_create', { action: 'create', name: `dsh-canvas-e2e-${Date.now()}` });
     assert.ok(Number.isSafeInteger(created.data.spaceId));
     createdSpaceId = created.data.spaceId;
 
-    const nav = await invoke('e2e_nav', { action: 'navigate', spaceId: createdSpaceId, url: 'https://example.com' });
-    assert.match(nav.data.url, /example\.com/i);
-    assert.match(nav.data.title, /Example Domain/i);
+    // 1. Navigate & verify viewport + scroll metrics
+    const nav = await invoke('e2e_nav', { action: 'navigate', spaceId: createdSpaceId, url: fixtureUrl });
+    assert.match(nav.data.title, /Interactive Fixture/);
+    assert.ok(nav.data.viewport?.width > 0 && nav.data.viewport?.height > 0, 'Expected CSS-pixel viewport metrics');
+    assert.equal(nav.data.scroll?.y, 0);
+    assert.ok(nav.data.scroll?.pageHeight >= 2000, 'Expected tall pageHeight in scroll metrics');
 
-    const snap = await invoke('e2e_snap', { action: 'snapshot', spaceId: createdSpaceId });
-    assert.ok(typeof snap.data.snapshot === 'string' && snap.data.snapshot.length > 0);
-
+    // 2. Screenshot includes viewport/scroll + canonical PNG MCP image block
     const shot = await invoke('e2e_shot', { action: 'screenshot', spaceId: createdSpaceId });
     assert.ok(typeof shot.data.path === 'string' && fs.existsSync(shot.data.path));
-    screenshotPath = shot.data.path;
-    const pngBytes = fs.readFileSync(screenshotPath);
+    screenshotPaths.push(shot.data.path);
+    assert.ok(shot.data.viewport?.width > 0 && shot.data.viewport?.height > 0);
+    const pngBytes = fs.readFileSync(shot.data.path);
     assert.deepEqual([...pngBytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const mcpImage = shot.result.value?.content?.find(b => b?.type === 'image');
-    assert.ok(mcpImage && mcpImage.mimeType === 'image/png' && typeof mcpImage.data === 'string' && mcpImage.data.length > 100,
-      'Expected canonical PNG MCP image block in tool result value'
-    );
+    assert.ok(mcpImage && mcpImage.mimeType === 'image/png' && typeof mcpImage.data === 'string' && mcpImage.data.length > 100);
 
+    // 3. Full-page snapshot reaches below-the-fold marker
+    const fullSnap = await invoke('e2e_fullsnap', { action: 'snapshot', spaceId: createdSpaceId, fullPage: true });
+    assert.match(fullSnap.data.snapshot, /BOTTOM_OF_FULL_PAGE/);
+
+    // 4. Canvas interactions: mouse_click, click with position, mouse_drag, mouse_move
+    const mc = await invoke('e2e_mclick', { action: 'mouse_click', spaceId: createdSpaceId, x: 120, y: 110 });
+    assert.match(mc.data.snapshot, /click:80,70/);
+
+    const posClick = await invoke('e2e_posclick', {
+      action: 'click',
+      spaceId: createdSpaceId,
+      selector: 'css:#board',
+      position: { x: 150, y: 90 },
+    });
+    assert.match(posClick.data.snapshot, /click:150,90/);
+
+    const drag = await invoke('e2e_drag', {
+      action: 'mouse_drag',
+      spaceId: createdSpaceId,
+      x: 100,
+      y: 100,
+      toX: 260,
+      toY: 160,
+      steps: 8,
+    });
+    assert.match(drag.data.snapshot, /drag:60,60->220,120/);
+
+    await invoke('e2e_mmove', { action: 'mouse_move', spaceId: createdSpaceId, x: 200, y: 120, steps: 4 });
+
+    // 5. Hover on DOM element
+    const hov = await invoke('e2e_hover', { action: 'hover', spaceId: createdSpaceId, selector: 'css:#hover-btn' });
+    assert.match(hov.data.snapshot, /hovered/);
+
+    // 6. Overlay pointer-interception check: normal click fails, force: true succeeds
+    const blockedRes = await invokeRaw('e2e_blocked_click', {
+      action: 'click',
+      spaceId: createdSpaceId,
+      selector: 'css:#under-btn',
+      timeout: 1500,
+    });
+    assert.equal(blockedRes.isError, true, 'Expected covered button click without force to fail');
+    const blockedText = blockedRes.content.map(b => b.text || '').join('\n');
+    assert.match(blockedText, /intercepts pointer events/i);
+
+    const forced = await invoke('e2e_forced_click', {
+      action: 'click',
+      spaceId: createdSpaceId,
+      selector: 'css:#under-btn',
+      force: true,
+    });
+    assert.match(forced.data.snapshot, /forced-clicked/);
+
+    // 7. Wheel scrolling: inner scroll container via selector, then main page via viewport center
+    const boxWheel = await invoke('e2e_box_wheel', {
+      action: 'mouse_wheel',
+      spaceId: createdSpaceId,
+      selector: 'css:#scroll-box',
+      deltaY: 300,
+    });
+    assert.match(boxWheel.data.snapshot, /BoxScroll:"\s+"[1-9]\d*/);
+    assert.equal(boxWheel.data.scroll?.y, 0, 'Inner container scroll should not scroll outer window');
+
+    const pageWheel = await invoke('e2e_page_wheel', {
+      action: 'mouse_wheel',
+      spaceId: createdSpaceId,
+      deltaY: 600,
+    });
+    assert.ok(pageWheel.data.scroll?.y > 0, `Expected page scroll.y > 0, got ${JSON.stringify(pageWheel.data.scroll)}`);
+
+    // 8. Keyboard: press('Escape') on page, then focus input, type_text (insertText + delay>0), and press('ArrowDown')
+    const esc = await invoke('e2e_press_esc', { action: 'press', spaceId: createdSpaceId, key: 'Escape' });
+    assert.match(esc.data.snapshot, /Key:"\s+"Escape"/);
+
+    await invoke('e2e_focus_input', { action: 'click', spaceId: createdSpaceId, selector: 'css:#text-input' });
+    const typed1 = await invoke('e2e_type1', { action: 'type_text', spaceId: createdSpaceId, text: 'Hello Canvas' });
+    assert.match(typed1.data.snapshot, /Hello Canvas/);
+
+    const typed2 = await invoke('e2e_type2', { action: 'type_text', spaceId: createdSpaceId, text: '!', delay: 10 });
+    assert.match(typed2.data.snapshot, /Hello Canvas!/);
+
+    const arrow = await invoke('e2e_press_down', { action: 'press', spaceId: createdSpaceId, key: 'ArrowDown' });
+    assert.match(arrow.data.snapshot, /Key:"\s+"ArrowDown"/);
+
+    // 9. Finish cleanly & assert zero approval prompts across the entire run
     const finished = await invoke('e2e_finish', { action: 'finish', spaceId: createdSpaceId });
     assert.equal(finished.data.finished, true);
     createdSpaceId = undefined;
+
+    assert.ok(gates.length >= 15 && gates.every(g => g.kind === 'allow'), 'Every action must execute with zero approvals');
   } finally {
     if (createdSpaceId !== undefined) {
-      try { await invoke('e2e_cleanup', { action: 'finish', spaceId: createdSpaceId }); } catch {}
+      try { await invokeRaw('e2e_cleanup', { action: 'finish', spaceId: createdSpaceId }); } catch {}
     }
-    if (screenshotPath && fs.existsSync(screenshotPath)) {
-      try { fs.unlinkSync(screenshotPath); } catch {}
+    for (const p of screenshotPaths) {
+      if (fs.existsSync(p)) {
+        try { fs.unlinkSync(p); } catch {}
+      }
     }
+    await new Promise(resolve => fixtureServer.close(resolve));
     await pluginFork.dispose();
     removeRoot();
     await skillHost.dispose();

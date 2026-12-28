@@ -75,9 +75,11 @@ No manual HTTP address, port, or authentication token configuration is needed. S
 | What you want to do | Operation |
 | --- | --- |
 | View browser spaces and recent tab titles | `spaces` |
-| Open pages and read semantic snapshots | `navigate`, `snapshot` |
-| Click and fill forms | `click`, `fill` |
-| Capture page screenshots | `screenshot` |
+| Open pages and read semantic snapshots (with optional `fullPage` and `viewport`/`scroll` metrics) | `navigate`, `snapshot` |
+| Click (with optional `position`/`force`/`button`/`clickCount`/`delay`/`timeout`), hover, and fill forms | `click`, `hover`, `fill` |
+| Canvas / map / game coordinate mouse clicks, moves, atomic drags, and wheel scrolling | `mouse_click`, `mouse_move`, `mouse_drag`, `mouse_wheel` |
+| Keyboard shortcuts and focused text input | `press`, `type_text` |
+| Capture page screenshots (with optional `fullPage` and CSS-pixel `viewport`/`scroll` metrics) | `screenshot` |
 | Create and finish isolated task spaces | `create`, `finish` |
 | Check the browser connection | `health` |
 

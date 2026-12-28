@@ -20,6 +20,12 @@ test('/ego-browser resolves to loopback-only instructions with no CLI fallback',
   assert.match(skill.content,/S-1-15-2-\*/);
   assert.match(skill.content,/icacls C:\\/);
   assert.match(skill.content,/C:\\Users/);
+  for (const op of ['hover','mouse_click','mouse_move','mouse_drag','mouse_wheel','press','type_text','fullPage']) {
+    assert.match(skill.content,new RegExp('\\b'+op+'\\b'),`Expected SKILL.md to document ${op}`);
+  }
+  assert.match(skill.content,/intercepts pointer events/);
+  assert.match(skill.content,/element is disabled/);
+  assert.match(skill.content,/css:canvas/);
   assert.doesNotMatch(skill.content,/ego-browser nodejs|ego-browser skill/);
   assert.equal(skill.path,undefined);
   assert.equal(skill.resourceBase,undefined);
@@ -28,6 +34,7 @@ test('/ego-browser resolves to loopback-only instructions with no CLI fallback',
 test('main package exports loopback plugin, 0.2.x-0.3.x metadata, locales and icon',async()=>{
   const pkg=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));
   assert.equal(pkg.name,'@cyrusxc5/better-ego-browser');
+  assert.equal(pkg.version,'0.6.0');
   assert.equal(pkg.exports['./dsh'],'./dsh/plugin.mjs');
   assert.equal(pkg.engines.dsh,'>=0.2.0-rc.1');
   assert.match(pkg.peerDependencies['@deepseek-ai/dsh-mcp-client'],/>=0\.3\.0-0/);
@@ -37,6 +44,9 @@ test('main package exports loopback plugin, 0.2.x-0.3.x metadata, locales and ic
   assert.equal(pkg.exports['./locale/*.json'],'./locale/*.json');
   assert.equal(pkg.exports['./dsh/locale/*.json'],'./locale/*.json');
   assert.ok(pkg.files.includes('locale'));
+
+  const skillSource=await readFile(new URL('../skills/ego-browser/SKILL.md',import.meta.url),'utf8');
+  assert.match(skillSource,new RegExp(`version:\\s*"${pkg.version.replaceAll('.','\\.')}"`));
 
   for (const file of ['../locale/en.json','../locale/zh.json']) {
     const locale=JSON.parse(await readFile(new URL(file,import.meta.url),'utf8'));
