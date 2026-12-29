@@ -6,6 +6,11 @@ import { mkdtemp, writeFile, rm, mkdir, readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import {
+  DEFAULT_MAX_IMAGE_BYTES,
+  MAX_DATA_IMAGE_URL_LENGTH,
+  validateFilenameStem,
+} from './image-utils.mjs';
 
 export const ACTIONS = [
   'health',
@@ -23,6 +28,8 @@ export const ACTIONS = [
   'press',
   'type_text',
   'screenshot',
+  'list_images',
+  'save_image',
   'finish',
 ];
 
@@ -78,6 +85,41 @@ function validatePosition(value) {
   };
 }
 
+function validateSaveImageUrl(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) throw Error('Provide a valid image URL');
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw Error('Provide a valid image URL');
+  }
+  if (!['http:', 'https:', 'blob:', 'data:'].includes(parsed.protocol)) {
+    throw Error('Only HTTP, HTTPS, blob:, and data:image/ URLs are allowed');
+  }
+  if (parsed.username || parsed.password) {
+    throw Error('Credentials in URLs are unsupported');
+  }
+  if (parsed.protocol === 'data:') {
+    if (!/^data:image\/(?!svg\+xml)/i.test(raw)) {
+      throw Error('Only raster data:image/ URLs (PNG, JPEG, WebP, GIF, AVIF) are allowed');
+    }
+    if (raw.length > MAX_DATA_IMAGE_URL_LENGTH) {
+      throw Error(`data:image URL exceeds maximum length of ${MAX_DATA_IMAGE_URL_LENGTH} characters`);
+    }
+    return raw;
+  }
+  if (raw.length > 4096) {
+    throw Error('Image URL exceeds maximum length of 4096 characters');
+  }
+  if (parsed.protocol === 'blob:') {
+    if (!/^blob:https?:\/\//i.test(raw)) {
+      throw Error('Only HTTP/HTTPS blob: URLs are allowed');
+    }
+    return raw;
+  }
+  return parsed.href;
+}
+
 export function validate(body) {
   if (!body || typeof body !== 'object' || !ACTIONS.includes(body.action)) throw Error('Unsupported action');
   const pick = { action: body.action };
@@ -123,6 +165,30 @@ export function validate(body) {
     if (body.quality !== undefined) {
       if ((pick.format ?? 'jpeg') === 'png') throw Error('quality is only supported for jpeg screenshots');
       pick.quality = intInRange(body.quality, 40, 95, 'quality must be an integer between 40 and 95');
+    }
+    return pick;
+  }
+
+  if (body.action === 'list_images') {
+    if (body.limit !== undefined) {
+      pick.limit = intInRange(body.limit, 1, 100, 'limit must be an integer between 1 and 100');
+    }
+    return pick;
+  }
+
+  if (body.action === 'save_image') {
+    const hasUrl = body.url !== undefined;
+    const hasSelector = body.selector !== undefined;
+    if (hasUrl === hasSelector) {
+      throw Error('Provide either url or selector for save_image, not both');
+    }
+    if (hasUrl) {
+      pick.url = validateSaveImageUrl(body.url);
+    } else {
+      pick.selector = validateSelector(body.selector);
+    }
+    if (body.filename !== undefined) {
+      pick.filename = validateFilenameStem(body.filename);
     }
     return pick;
   }
@@ -233,7 +299,12 @@ export function validate(body) {
   return pick;
 }
 
-export async function runOfficial(request, { cli, signal, artifactDir }) {
+export async function runOfficial(request, {
+  cli,
+  signal,
+  artifactDir,
+  maxImageBytes = DEFAULT_MAX_IMAGE_BYTES,
+}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'ego-loopback-round-'));
   try {
     const payload = { ...request };
@@ -241,6 +312,12 @@ export async function runOfficial(request, { cli, signal, artifactDir }) {
       await mkdir(artifactDir, { recursive: true });
       const ext = request.format === 'png' ? '.png' : '.jpg';
       payload.artifactPath = path.join(artifactDir, randomBytes(12).toString('hex') + ext);
+    }
+    if (request.action === 'save_image') {
+      await mkdir(artifactDir, { recursive: true });
+      payload.artifactDir = artifactDir;
+      payload.maxImageBytes = maxImageBytes;
+      payload.tempDir = dir;
     }
     const script = path.join(dir, 'round.mjs');
     const resultFile = path.join(dir, 'result.json');
@@ -273,7 +350,12 @@ export async function runOfficial(request, { cli, signal, artifactDir }) {
 export async function startBridge(options = {}) {
   const token = randomBytes(32).toString('base64url');
   const artifactDir = options.artifactDir || path.join(homedir(),'Desktop','ego-loopback-artifacts');
-  const run = options.run || (request => runOfficial(request, { cli: options.cli || officialCliPath(), artifactDir }));
+  const maxImageBytes = options.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES;
+  const run = options.run || (request => runOfficial(request, {
+    cli: options.cli || officialCliPath(),
+    artifactDir,
+    maxImageBytes,
+  }));
   const spaces = new Set(options.initialSpaces || []);
   let queue = Promise.resolve(), closed = false;
   const server = http.createServer(async (req, res) => {

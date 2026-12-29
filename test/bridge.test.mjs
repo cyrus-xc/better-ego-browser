@@ -54,7 +54,7 @@ test('requests allow only fixed browser operations and treat text as data', () =
 });
 
 test('0.5.0 action shapes remain backward compatible and new optional parameters validate strictly', () => {
-  assert.equal(ACTIONS.length, 16);
+  assert.equal(ACTIONS.length, 18);
 
   // Existing 0.5.0 shapes without new optional parameters
   assert.deepEqual(validate({ action: 'health' }), { action: 'health' });
@@ -178,6 +178,44 @@ test('0.5.0 action shapes remain backward compatible and new optional parameters
   assert.throws(() => validate({ action: 'type_text', spaceId: 2, text: '' }), /1–16000/);
   assert.throws(() => validate({ action: 'type_text', spaceId: 2, text: 'a'.repeat(16001) }), /1–16000/);
   assert.throws(() => validate({ action: 'type_text', spaceId: 2, text: 'hi', delay: 501 }), /delay/);
+
+  // list_images & save_image
+  assert.deepEqual(validate({ action: 'list_images', spaceId: 2 }), { action: 'list_images', spaceId: 2 });
+  assert.deepEqual(validate({ action: 'list_images', spaceId: 2, limit: 25 }), { action: 'list_images', spaceId: 2, limit: 25 });
+  assert.throws(() => validate({ action: 'list_images', spaceId: 2, limit: 0 }), /limit/);
+  assert.throws(() => validate({ action: 'list_images', spaceId: 2, limit: 101 }), /limit/);
+  assert.throws(() => validate({ action: 'list_images', spaceId: 2, limit: 2.5 }), /limit/);
+
+  assert.deepEqual(validate({ action: 'save_image', spaceId: 2, url: 'https://cdn.example.com/a.webp', filename: 'hero' }), {
+    action: 'save_image', spaceId: 2, url: 'https://cdn.example.com/a.webp', filename: 'hero',
+  });
+  assert.deepEqual(validate({ action: 'save_image', spaceId: 2, selector: 'css:#hero' }), {
+    action: 'save_image', spaceId: 2, selector: 'css:#hero',
+  });
+  assert.deepEqual(validate({ action: 'save_image', spaceId: 2, url: 'data:image/png;base64,iVBORw0KGgo=' }), {
+    action: 'save_image', spaceId: 2, url: 'data:image/png;base64,iVBORw0KGgo=',
+  });
+  assert.deepEqual(validate({ action: 'save_image', spaceId: 2, url: 'blob:https://example.com/1234' }), {
+    action: 'save_image', spaceId: 2, url: 'blob:https://example.com/1234',
+  });
+  assert.throws(() => validate({ action: 'save_image', spaceId: 2 }), /either url or selector/);
+  assert.throws(() => validate({ action: 'save_image', spaceId: 2, url: 'https://example.com/a.png', selector: 'img' }), /not both/);
+  for (const badUrl of [
+    'file:///C:/Windows/win.ini',
+    'javascript:alert(1)',
+    'chrome://settings',
+    'http://user:pass@example.com/a.png',
+    'data:text/html,<h1>x</h1>',
+    'data:image/svg+xml,<svg></svg>',
+    'blob:file:///tmp/x',
+  ]) {
+    assert.throws(() => validate({ action: 'save_image', spaceId: 2, url: badUrl }), `Expected invalid save_image url to throw: ${badUrl}`);
+  }
+  for (const badName of ['../evil', 'a/b', 'a\\b', 'C:\\evil', 'bad\0name', 'bad:name', 'foo.', 'CON', 'CON.png', 'nul.jpg', 'COM1', 'LPT9.webp', '.hidden']) {
+    assert.throws(() => validate({ action: 'save_image', spaceId: 2, url: 'https://example.com/a.png', filename: badName }), `Expected invalid filename to throw: ${badName}`);
+  }
+  assert.throws(() => validate({ action: 'download', spaceId: 2, url: 'https://example.com/a.exe' }), /Unsupported action/);
+  assert.throws(() => validate({ action: 'list_resources', spaceId: 2 }), /Unsupported action/);
 });
 
 test('bridge returns specific validation errors instead of opaque failures', async () => {

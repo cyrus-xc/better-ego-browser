@@ -20,9 +20,10 @@ test('/ego-browser resolves to loopback-only instructions with no CLI fallback',
   assert.match(skill.content,/S-1-15-2-\*/);
   assert.match(skill.content,/icacls C:\\/);
   assert.match(skill.content,/C:\\Users/);
-  for (const op of ['hover','mouse_click','mouse_move','mouse_drag','mouse_wheel','press','type_text','fullPage','format','quality']) {
+  for (const op of ['hover','mouse_click','mouse_move','mouse_drag','mouse_wheel','press','type_text','fullPage','format','quality','list_images','save_image']) {
     assert.match(skill.content,new RegExp('\\b'+op+'\\b'),`Expected SKILL.md to document ${op}`);
   }
+  assert.match(skill.content,/arbitrary file downloads are not exposed/);
   assert.match(skill.content,/intercepts pointer events/);
   assert.match(skill.content,/element is disabled/);
   assert.match(skill.content,/css:canvas/);
@@ -67,4 +68,12 @@ test('main package exports loopback plugin, 0.2.x-0.3.x metadata, locales and ic
   assert.match(plugin,/\['tools', 'skills', 'agents'\]/);
   assert.match(plugin,/host:\s*'independent'/);
   assert.match(plugin,/result\.mimeType/);
+
+  // Security invariants: no cookie reads, no browser download events, no host fetch in browser-action/image-utils
+  for (const file of ['../dsh/loopback/browser-action.mjs','../dsh/loopback/image-utils.mjs']) {
+    const src=await readFile(new URL(file,import.meta.url),'utf8');
+    assert.doesNotMatch(src,/Network\.getCookies/);
+    assert.doesNotMatch(src,/waitForEvent\s*\(\s*['"]download['"]/);
+    assert.doesNotMatch(src,/\bglobalThis\.fetch\b|(?<!page\.)\bfetch\s*\(/);
+  }
 });

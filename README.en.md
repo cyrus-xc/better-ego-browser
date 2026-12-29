@@ -68,7 +68,7 @@ dsh plugin --profile desktop add @cyrusxc5/better-ego-browser
 /ego-browser Show the current browser spaces and recent tab titles without taking over my personal space.
 ```
 
-No manual HTTP address, port, or authentication token configuration is needed. Screenshots are returned in the conversation and saved under `~/Desktop/ego-loopback-artifacts`. Keep the ego lite window unminimized when taking screenshots.
+No manual HTTP address, port, or authentication token configuration is needed. Screenshots are returned in the conversation and saved under `~/Desktop/ego-loopback-artifacts`; verified webpage raster images (PNG/JPEG/WebP/GIF/AVIF) saved via `save_image` are also written into `~/Desktop/ego-loopback-artifacts` (returning compact JSON metadata without base64 image payloads). Keep the ego lite window unminimized when taking screenshots.
 
 ## Available operations
 
@@ -80,12 +80,14 @@ No manual HTTP address, port, or authentication token configuration is needed. S
 | Canvas / map / game coordinate mouse clicks, moves, atomic drags, and wheel scrolling | `mouse_click`, `mouse_move`, `mouse_drag`, `mouse_wheel` |
 | Keyboard shortcuts and focused text input | `press`, `type_text` |
 | Capture page screenshots (compact 1:1 CSS-pixel JPEG by default; optional `format: "png"`, `quality`, `fullPage`) | `screenshot` |
+| List loaded webpage images and canvases | `list_images` |
+| Save verified raster webpage images or canvases (PNG/JPEG/WebP/GIF/AVIF only) | `save_image` |
 | Create and finish isolated task spaces | `create`, `finish` |
 | Check the browser connection | `health` |
 
 Each browsing goal uses one isolated space, which is finished on success. Operations stop if the user takes control or an error occurs, leaving the space available for follow-up.
 
-`spaces` returns space summaries and recent titles, not a complete list of tabs or URLs. Arbitrary host JavaScript, raw CDP, uploads, and downloads are not exposed. The everyday browsing experience and the full CLI's API coverage are distinct.
+`spaces` returns space summaries and recent titles, not a complete list of tabs or URLs. Arbitrary host JavaScript, raw CDP, file uploads, and arbitrary file downloads are not exposed (only verified webpage raster images can be saved via `save_image`). The everyday browsing experience and the full CLI's API coverage are distinct.
 
 ## DSH preset modes & troubleshooting (0.2.x – 0.3.x)
 

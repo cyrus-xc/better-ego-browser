@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const http = require('node:http');
 const os = require('node:os');
 const { createRequire, registerHooks } = require('node:module');
@@ -149,8 +150,9 @@ test('DSH ToolsService registers ego_loopback_browser in Native and PTC registri
     for (const token of [
       '"health"', '"hover"', '"mouse_click"', '"mouse_move"', '"mouse_drag"',
       '"mouse_wheel"', '"press"', '"type_text"', '"screenshot"',
+      '"list_images"', '"save_image"',
       'toX?:', 'deltaY?:', 'position?:', 'force?:', 'fullPage?:', 'key?:',
-      'format?:', 'quality?:',
+      'format?:', 'quality?:', 'limit?:', 'filename?:',
     ]) {
       assert.ok(sdkText.includes(token), `Expected PTC SDK declaration to include ${token}`);
     }
@@ -516,6 +518,192 @@ test('DSH live ego lite E2E cycle exercises Canvas, drag, scroll, overlay force,
     hook.deregister();
     try {
       fs.rmSync(tmpAttachHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {}
+  }
+});
+
+test('DSH live ego lite two-origin E2E verifies list_images and security-hardened save_image across CDN, same-origin, data:, canvas, and rejects HTML', {
+  skip: (!manifestPath || process.env.EGO_LIVE_E2E !== '1')
+    && 'Set DSH_TEST_SDK_MANIFEST and EGO_LIVE_E2E=1 to run live ego lite E2E',
+}, async () => {
+  const { load, hook } = createDshLoader();
+  const { Context } = await load('@deepseek-ai/cordis');
+  const { ToolsService } = await load('@deepseek-ai/dsh-tools');
+  const { NativeToolRegistry } = await load('@deepseek-ai/dsh-tool-registry-native');
+  const { SkillRegistry } = await load('@deepseek-ai/dsh-skill');
+  const plugin = await import('../dsh/plugin.mjs');
+
+  const pngCross = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+    'base64'
+  );
+  const pngSame = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==',
+    'base64'
+  );
+  const pngInline = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64'
+  );
+  const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');
+
+  // Port B: cross-origin CDN with NO Access-Control-Allow-Origin header
+  const cdnServer = http.createServer((req, res) => {
+    if (req.url === '/cdn-photo.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=300' });
+      res.end(pngCross);
+      return;
+    }
+    res.writeHead(404);
+    res.end('not found');
+  });
+  await new Promise(resolve => cdnServer.listen(0, '127.0.0.1', resolve));
+  const cdnPort = cdnServer.address().port;
+  const cdnImageUrl = `http://127.0.0.1:${cdnPort}/cdn-photo.png`;
+
+  // Port A: main page + same-origin image + HTML page
+  const mainServer = http.createServer((req, res) => {
+    if (req.url === '/same-origin.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=300' });
+      res.end(pngSame);
+      return;
+    }
+    if (req.url === '/not-an-image') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><html><body><h1>HTML Not Image</h1></body></html>');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!doctype html>
+      <html><body>
+        <img id="cdn-img" src="${cdnImageUrl}" alt="Cross-origin CDN image" />
+        <img id="inline-img" src="data:image/png;base64,${pngInline.toString('base64')}" alt="Inline PNG" />
+        <canvas id="art-canvas" width="120" height="80"></canvas>
+        <button id="plain-btn" type="button">Not an image</button>
+        <script>
+          const ctx = document.getElementById('art-canvas').getContext('2d');
+          ctx.fillStyle = '#3366ff';
+          ctx.fillRect(0, 0, 120, 80);
+        </script>
+      </body></html>`);
+  });
+  await new Promise(resolve => mainServer.listen(0, '127.0.0.1', resolve));
+  const mainPort = mainServer.address().port;
+  const mainUrl = `http://127.0.0.1:${mainPort}/`;
+  const sameOriginUrl = `http://127.0.0.1:${mainPort}/same-origin.png`;
+  const htmlNotImageUrl = `http://127.0.0.1:${mainPort}/not-an-image`;
+
+  const tmpArtifactDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ego-saveimg-e2e-'));
+  const prevArtifactEnv = process.env.EGO_LOOPBACK_ARTIFACT_DIR;
+  process.env.EGO_LOOPBACK_ARTIFACT_DIR = tmpArtifactDir;
+
+  const world = new Context();
+  let createdSpaceId;
+  const invokeRaw = async (id, args) => {
+    const batch = await world.tools.execute({
+      calls: [{ type: 'tool_call', id, name: 'ego_loopback_browser', arguments: JSON.stringify(args) }],
+      signal: AbortSignal.timeout(45000),
+    });
+    return batch.results[0].result;
+  };
+  const invoke = async (id, args) => {
+    const res = await invokeRaw(id, args);
+    assert.equal(res.isError, false, `Action ${args.action} failed: ${JSON.stringify(res.content)}`);
+    const textBlock = res.content.find(b => b.type === 'text');
+    return { result: res, data: JSON.parse(textBlock.text) };
+  };
+
+  world.provide('systemPrompt', { tools() { return () => {}; } });
+  world.provide('agents', { list() { return []; } });
+  const toolsHost = world.plugin(ToolsService);
+  const skillHost = world.plugin(SkillRegistry);
+  await toolsHost;
+  await skillHost;
+  const removeRoot = world.tools.setRoot(new NativeToolRegistry());
+  const pluginFork = world.plugin(plugin);
+  await pluginFork;
+
+  try {
+    const created = await invoke('img_create', { action: 'create', name: `dsh-img-e2e-${Date.now()}` });
+    createdSpaceId = created.data.spaceId;
+    await invoke('img_nav', { action: 'navigate', spaceId: createdSpaceId, url: mainUrl });
+
+    // 1. list_images discovers cross-origin CDN img, inline data: img, and canvas
+    const listed = await invoke('img_list', { action: 'list_images', spaceId: createdSpaceId });
+    assert.ok(listed.data.images.some(i => i.type === 'img' && i.url === cdnImageUrl && i.width === 4 && i.height === 4));
+    assert.ok(listed.data.images.some(i => i.type === 'img' && i.url.startsWith('data:image/png')));
+    assert.ok(listed.data.images.some(i => i.type === 'canvas' && i.selector === 'css:#art-canvas' && i.width === 120));
+
+    // 2. Cross-origin no-CORS CDN image via url -> cdp-resource, exact SHA256, NO image block attached
+    const savedCross = await invoke('img_save_cross', { action: 'save_image', spaceId: createdSpaceId, url: cdnImageUrl });
+    assert.equal(savedCross.data.method, 'cdp-resource');
+    assert.equal(savedCross.data.mimeType, 'image/png');
+    assert.equal(savedCross.data.sha256, sha256(pngCross));
+    assert.equal(savedCross.data.filename, 'cdn-photo.png');
+    assert.equal(savedCross.result.content.some(b => b.type === 'image'), false, 'save_image must NOT attach base64 image block');
+    assert.equal(savedCross.result.value?.content?.some(b => b.type === 'image'), false);
+
+    // 3. Cross-origin CDN image via selector -> cdp-resource, auto-suffixed duplicate
+    const savedCrossSel = await invoke('img_save_cross_sel', { action: 'save_image', spaceId: createdSpaceId, selector: 'css:#cdn-img' });
+    assert.equal(savedCrossSel.data.method, 'cdp-resource');
+    assert.equal(savedCrossSel.data.sha256, sha256(pngCross));
+    assert.equal(savedCrossSel.data.filename, 'cdn-photo-1.png');
+
+    // 4. Same-origin unrendered image via url -> page-fetch, exact SHA256
+    const savedSame = await invoke('img_save_same', { action: 'save_image', spaceId: createdSpaceId, url: sameOriginUrl });
+    assert.equal(savedSame.data.method, 'page-fetch');
+    assert.equal(savedSame.data.mimeType, 'image/png');
+    assert.equal(savedSame.data.sha256, sha256(pngSame));
+    assert.equal(savedSame.data.filename, 'same-origin.png');
+
+    // 5. data:image/png URL with .exe extension attempt -> canonical .png derived from magic bytes
+    const savedData = await invoke('img_save_data', {
+      action: 'save_image',
+      spaceId: createdSpaceId,
+      url: `data:image/png;base64,${pngInline.toString('base64')}`,
+      filename: 'inline-dot.exe',
+    });
+    assert.equal(savedData.data.method, 'data-url');
+    assert.equal(savedData.data.filename, 'inline-dot_exe.png');
+    assert.equal(savedData.data.sha256, sha256(pngInline));
+
+    // 6. <canvas> export via selector -> valid PNG
+    const savedCanvas = await invoke('img_save_canvas', {
+      action: 'save_image',
+      spaceId: createdSpaceId,
+      selector: 'css:#art-canvas',
+      filename: 'my-canvas',
+    });
+    assert.equal(savedCanvas.data.method, 'canvas-export');
+    assert.equal(savedCanvas.data.mimeType, 'image/png');
+    assert.equal(savedCanvas.data.filename, 'my-canvas.png');
+    const canvasBytes = fs.readFileSync(savedCanvas.data.path);
+    assert.deepEqual([...canvasBytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+    // 7. Non-image HTML URL is rejected cleanly and writes zero non-image files
+    const filesBeforeHtml = fs.readdirSync(tmpArtifactDir).sort();
+    const htmlReject = await invokeRaw('img_reject_html', { action: 'save_image', spaceId: createdSpaceId, url: htmlNotImageUrl });
+    assert.equal(htmlReject.isError, true, 'Expected HTML URL to be rejected by save_image');
+    assert.match(htmlReject.content.map(b => b.text || '').join('\n'), /not a supported raster image/i);
+    assert.deepEqual(fs.readdirSync(tmpArtifactDir).sort(), filesBeforeHtml);
+
+    await invoke('img_finish', { action: 'finish', spaceId: createdSpaceId });
+    createdSpaceId = undefined;
+  } finally {
+    if (createdSpaceId !== undefined) {
+      try { await invokeRaw('img_cleanup', { action: 'finish', spaceId: createdSpaceId }); } catch {}
+    }
+    if (prevArtifactEnv === undefined) delete process.env.EGO_LOOPBACK_ARTIFACT_DIR;
+    else process.env.EGO_LOOPBACK_ARTIFACT_DIR = prevArtifactEnv;
+    await new Promise(resolve => mainServer.close(resolve));
+    await new Promise(resolve => cdnServer.close(resolve));
+    await pluginFork.dispose();
+    removeRoot();
+    await skillHost.dispose();
+    await toolsHost.dispose();
+    hook.deregister();
+    try {
+      fs.rmSync(tmpArtifactDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     } catch {}
   }
 });

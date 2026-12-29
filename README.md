@@ -70,7 +70,7 @@ dsh plugin --profile desktop add @cyrusxc5/better-ego-browser
 /ego-browser 看看现在有哪些浏览器空间和近期标签标题，不接管我的用户空间。
 ```
 
-无需手工配置 HTTP 地址、端口或认证 token。截图直接返回对话，并保存在 `~/Desktop/ego-loopback-artifacts`。截图时保持 ego lite 窗口非最小化即可。
+无需手工配置 HTTP 地址、端口或认证 token。截图直接返回对话，并保存在 `~/Desktop/ego-loopback-artifacts`；通过 `save_image` 保存的已校验网页位图（PNG/JPEG/WebP/GIF/AVIF）同样保存在 `~/Desktop/ego-loopback-artifacts`（仅返回 JSON 元数据，不附加 base64 图片负载）。截图时保持 ego lite 窗口非最小化即可。
 
 ## 能做什么
 
@@ -82,12 +82,14 @@ dsh plugin --profile desktop add @cyrusxc5/better-ego-browser
 | Canvas / 地图 / 游戏坐标鼠标点击、移动、拖拽与滚轮滚动 | `mouse_click`、`mouse_move`、`mouse_drag`、`mouse_wheel` |
 | 按键/快捷键与焦点文本输入 | `press`、`type_text` |
 | 获取页面截图（默认 1:1 CSS 像素 JPEG，可选 `format: "png"`、`quality`、`fullPage`） | `screenshot` |
+| 列出页面已加载图片与 Canvas | `list_images` |
+| 保存经魔数校验的网页位图或 Canvas（仅 PNG/JPEG/WebP/GIF/AVIF） | `save_image` |
 | 创建、结束独立任务空间 | `create`、`finish` |
 | 检查浏览器连接 | `health` |
 
 一个浏览目标使用一个独立空间，成功后结束。用户接管或出现错误时停止操作，保留空间供后续处理。
 
-`spaces` 提供空间摘要与近期标题，不是完整标签页或全部 URL 清单。任意宿主 JavaScript、原始 CDP、文件上传与下载暂未开放；日常浏览体验与完整 CLI 的 API 覆盖范围需区分。
+`spaces` 提供空间摘要与近期标题，不是完整标签页或全部 URL 清单。任意宿主 JavaScript、原始 CDP、文件上传与任意文件下载暂未开放（仅支持通过 `save_image` 保存经魔数校验的网页位图）；日常浏览体验与完整 CLI 的 API 覆盖范围需区分。
 
 ## DSH 模式支持与排查（0.2.x – 0.3.x）
 

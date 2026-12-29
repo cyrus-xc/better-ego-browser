@@ -1,6 +1,13 @@
 // Imported by the installed official ego-browser runtime (or unit tests with mock runtime).
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
+import {
+  DEFAULT_MAX_IMAGE_BYTES,
+  parseDataImageUrl,
+  saveVerifiedRasterImage,
+} from './image-utils.mjs';
 
 function omitUndefined(obj) {
   return Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined));
@@ -26,7 +33,8 @@ export function readJpegDimensions(buf) {
     while (offset < buf.length && buf[offset] === 0xff) offset++;
     if (offset >= buf.length) break;
     const marker = buf[offset++];
-    if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
+    if (marker === 0xd9 || marker === 0xda) break;
+    if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
       continue;
     }
     if (offset + 2 > buf.length) break;
@@ -187,6 +195,329 @@ async function syncMouseToHoveredElement(page) {
   }
 }
 
+async function listPageImages(page, limit = 50) {
+  if (typeof page?.evaluate !== 'function') {
+    throw new Error('Page image inspection is unavailable in this browser runtime');
+  }
+  return await page.evaluate((maxItems) => {
+    function cssEscape(value) {
+      if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(value);
+      return String(value).replace(/([^\w-])/g, '\\$1');
+    }
+
+    function uniqueSelector(el) {
+      if (!el || el.nodeType !== 1) return '';
+      if (el.id) {
+        const byId = '#' + cssEscape(el.id);
+        try {
+          if (document.querySelectorAll(byId).length === 1) return 'css:' + byId;
+        } catch {}
+      }
+      const parts = [];
+      let cur = el;
+      while (cur && cur.nodeType === 1 && cur !== document.documentElement && parts.length < 6) {
+        const tag = cur.tagName.toLowerCase();
+        if (cur.id) {
+          const byId = '#' + cssEscape(cur.id);
+          try {
+            if (document.querySelectorAll(byId).length === 1) {
+              parts.unshift(byId);
+              break;
+            }
+          } catch {}
+        }
+        let idx = 1;
+        let sib = cur.previousElementSibling;
+        while (sib) {
+          if (sib.tagName === cur.tagName) idx++;
+          sib = sib.previousElementSibling;
+        }
+        parts.unshift(`${tag}:nth-of-type(${idx})`);
+        cur = cur.parentElement;
+      }
+      return 'css:' + parts.join(' > ');
+    }
+
+    function resolveImageUrl(raw) {
+      if (!raw || typeof raw !== 'string') return '';
+      const trimmed = raw.trim();
+      if (!trimmed) return '';
+      try {
+        const u = new URL(trimmed, document.baseURI);
+        if (u.protocol === 'http:' || u.protocol === 'https:' || u.protocol === 'blob:') return u.href;
+        if (u.protocol === 'data:' && /^data:image\/(?!svg\+xml)/i.test(u.href)) return u.href;
+        return '';
+      } catch {
+        return '';
+      }
+    }
+
+    const items = [];
+    const seenUrls = new Set();
+
+    for (const img of document.querySelectorAll('img')) {
+      if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) continue;
+      const url = resolveImageUrl(img.currentSrc || img.getAttribute('src') || '');
+      if (!url || seenUrls.has(url)) continue;
+      seenUrls.add(url);
+      items.push({
+        type: 'img',
+        url,
+        alt: (img.getAttribute('alt') || '').trim().slice(0, 160),
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        selector: uniqueSelector(img),
+      });
+    }
+
+    for (const canvas of document.querySelectorAll('canvas')) {
+      if (canvas.width <= 0 || canvas.height <= 0) continue;
+      items.push({
+        type: 'canvas',
+        url: null,
+        width: canvas.width,
+        height: canvas.height,
+        selector: uniqueSelector(canvas),
+      });
+    }
+
+    return {
+      total: items.length,
+      truncated: items.length > maxItems,
+      images: items.slice(0, maxItems),
+    };
+  }, limit);
+}
+
+function collectFrameIdsForResource(frameTree, targetUrl, matches = []) {
+  if (!frameTree) return matches;
+  const frameId = frameTree.frame?.id;
+  if (frameId) {
+    const hasMatch = frameTree.frame?.url === targetUrl ||
+      (Array.isArray(frameTree.resources) && frameTree.resources.some(r => r?.url === targetUrl));
+    if (hasMatch && !matches.includes(frameId)) {
+      matches.push(frameId);
+    }
+  }
+  for (const child of frameTree.childFrames || []) {
+    collectFrameIdsForResource(child, targetUrl, matches);
+  }
+  return matches;
+}
+
+async function tryReadCdpImageResource(page, url, maxImageBytes) {
+  if (typeof page?.cdp !== 'function') return null;
+  const tree = await page.cdp('Page.getResourceTree');
+  const frameIds = collectFrameIdsForResource(tree?.frameTree, url);
+  for (const frameId of frameIds) {
+    try {
+      const res = await page.cdp('Page.getResourceContent', { frameId, url });
+      if (typeof res?.content !== 'string' || res.content.length === 0) continue;
+      const buf = Buffer.from(res.content, res.base64Encoded ? 'base64' : 'utf8');
+      if (buf.length > maxImageBytes) {
+        throw new Error(`Image exceeds maximum allowed size of ${maxImageBytes} bytes`);
+      }
+      return buf;
+    } catch (error) {
+      if (/exceeds maximum allowed size/i.test(error?.message || '')) throw error;
+    }
+  }
+  return null;
+}
+
+async function fetchImageViaPage(page, url, { tempDir, maxImageBytes, credentials }) {
+  if (typeof page?.fetch !== 'function') {
+    throw new Error('page.fetch is unavailable in this browser runtime');
+  }
+  const tempPath = path.join(tempDir, `imgfetch-${randomBytes(8).toString('hex')}.part`);
+  try {
+    const res = await page.fetch(url, omitUndefined({ saveAs: tempPath, credentials, timeout: 30000 }));
+    if (!res?.ok) {
+      throw new Error(`Image fetch failed with HTTP ${res?.status ?? 'unknown'}`);
+    }
+    const info = await stat(tempPath);
+    if (info.size === 0) throw new Error('Fetched image was empty');
+    if (info.size > maxImageBytes) {
+      throw new Error(`Image exceeds maximum allowed size of ${maxImageBytes} bytes`);
+    }
+    return await readFile(tempPath);
+  } finally {
+    await unlink(tempPath).catch(() => {});
+  }
+}
+
+async function saveImageByUrl(page, url, { artifactDir, maxImageBytes, tempDir, filename }) {
+  if (url.startsWith('data:')) {
+    const buffer = parseDataImageUrl(url, maxImageBytes);
+    return await saveVerifiedRasterImage(buffer, {
+      artifactDir,
+      maxImageBytes,
+      filename,
+      sourceUrl: url.slice(0, url.indexOf(',') + 1) + '[data]',
+      method: 'data-url',
+      fallbackStem: 'image',
+    });
+  }
+
+  if (url.startsWith('blob:')) {
+    const buffer = await fetchImageViaPage(page, url, { tempDir, maxImageBytes });
+    return await saveVerifiedRasterImage(buffer, {
+      artifactDir,
+      maxImageBytes,
+      filename,
+      sourceUrl: url,
+      method: 'page-fetch',
+      fallbackStem: 'image',
+    });
+  }
+
+  // HTTP/HTTPS: Tier 1 = Chromium already-loaded resource cache (ignores CORS, zero network hit, zero cookie read)
+  try {
+    const cdpBuf = await tryReadCdpImageResource(page, url, maxImageBytes);
+    if (cdpBuf) {
+      return await saveVerifiedRasterImage(cdpBuf, {
+        artifactDir,
+        maxImageBytes,
+        filename,
+        sourceUrl: url,
+        method: 'cdp-resource',
+        fallbackStem: 'image',
+      });
+    }
+  } catch (error) {
+    if (/exceeds maximum allowed size|not a supported raster image/i.test(error?.message || '')) {
+      throw error;
+    }
+  }
+
+  // Tier 2 = page.fetch (strictly obeys browser CORS; never runs host fetch or reads cookies)
+  const fetchedBuf = await fetchImageViaPage(page, url, { tempDir, maxImageBytes, credentials: 'include' });
+  return await saveVerifiedRasterImage(fetchedBuf, {
+    artifactDir,
+    maxImageBytes,
+    filename,
+    sourceUrl: url,
+    method: 'page-fetch',
+    fallbackStem: 'image',
+  });
+}
+
+async function captureElementClipPng(page, rect) {
+  if (typeof page?.cdp !== 'function' || !rect || rect.width <= 0 || rect.height <= 0) return null;
+  const dpr = await readDevicePixelRatio(page);
+  const captured = await page.cdp('Page.captureScreenshot', {
+    format: 'png',
+    fromSurface: true,
+    captureBeyondViewport: true,
+    clip: {
+      x: Math.max(0, rect.x),
+      y: Math.max(0, rect.y),
+      width: rect.width,
+      height: rect.height,
+      scale: 1 / dpr,
+    },
+  });
+  if (typeof captured?.data !== 'string' || !captured.data) return null;
+  return Buffer.from(captured.data, 'base64');
+}
+
+async function handleSaveImageAction(page, request) {
+  const artifactDir = request.artifactDir;
+  if (!artifactDir) throw new Error('artifactDir is not configured');
+  const maxImageBytes = request.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES;
+  const tempDir = request.tempDir || tmpdir();
+
+  if (request.url !== undefined) {
+    return await saveImageByUrl(page, request.url, {
+      artifactDir,
+      maxImageBytes,
+      tempDir,
+      filename: request.filename,
+    });
+  }
+
+  if (typeof page?.evaluate !== 'function') {
+    throw new Error('Element inspection is unavailable in this browser runtime');
+  }
+  const rawSelector = request.selector;
+  if (rawSelector.startsWith('@') || /^(role:|text=|xpath=|loc=)/i.test(rawSelector)) {
+    throw new Error('save_image selector must be a CSS selector (for example from list_images), or pass url directly');
+  }
+  const cssSelector = rawSelector.startsWith('css:') ? rawSelector.slice(4) : rawSelector;
+
+  const target = await page.evaluate((sel) => {
+    let el;
+    try {
+      el = document.querySelector(sel);
+    } catch {
+      return { error: 'Invalid CSS selector' };
+    }
+    if (!el) return { error: 'No element matched selector' };
+    const tag = el.tagName.toLowerCase();
+    const rect = el.getBoundingClientRect();
+    const bounds = { x: rect.left + window.scrollX, y: rect.top + window.scrollY, width: rect.width, height: rect.height };
+    if (tag === 'canvas') {
+      let dataUrl = null;
+      let tainted = false;
+      try {
+        dataUrl = el.toDataURL('image/png');
+      } catch {
+        tainted = true;
+      }
+      return { tag: 'canvas', dataUrl, tainted, rect: bounds };
+    }
+    if (tag === 'img') {
+      const raw = el.currentSrc || el.getAttribute('src') || '';
+      let src = '';
+      if (raw) {
+        try { src = new URL(raw, document.baseURI).href; } catch {}
+      }
+      return { tag: 'img', src, rect: bounds };
+    }
+    return { tag };
+  }, cssSelector);
+
+  if (target?.error) throw new Error(target.error);
+  if (target?.tag === 'canvas') {
+    const pageUrl = await page.url();
+    if (typeof target.dataUrl === 'string' && target.dataUrl.startsWith('data:image/')) {
+      const buf = parseDataImageUrl(target.dataUrl, maxImageBytes);
+      return await saveVerifiedRasterImage(buf, {
+        artifactDir,
+        maxImageBytes,
+        filename: request.filename,
+        sourceUrl: pageUrl,
+        method: 'canvas-export',
+        fallbackStem: 'canvas',
+      });
+    }
+    const clipped = await captureElementClipPng(page, target.rect);
+    if (clipped) {
+      return await saveVerifiedRasterImage(clipped, {
+        artifactDir,
+        maxImageBytes,
+        filename: request.filename,
+        sourceUrl: pageUrl,
+        method: 'canvas-export',
+        fallbackStem: 'canvas',
+      });
+    }
+    throw new Error('Unable to export canvas element');
+  }
+
+  if (target?.tag === 'img') {
+    if (!target.src) throw new Error('Target <img> element has no loaded source URL');
+    return await saveImageByUrl(page, target.src, {
+      artifactDir,
+      maxImageBytes,
+      tempDir,
+      filename: request.filename,
+    });
+  }
+
+  throw new Error('save_image selector must target an <img> or <canvas> element');
+}
+
 export async function dispatch(request, runtime) {
   const resolveTaskSpace = runtime?.taskSpace ?? (typeof taskSpace === 'function' ? taskSpace : undefined);
   const resolveListTaskSpaces = runtime?.listTaskSpaces ?? (typeof listTaskSpaces === 'function' ? listTaskSpaces : undefined);
@@ -208,6 +539,20 @@ export async function dispatch(request, runtime) {
   }
 
   const page = task.page('p1');
+  if (action === 'list_images') {
+    const listed = await listPageImages(page, request.limit ?? 50);
+    return {
+      spaceId: task.spaceId,
+      title: await page.title(),
+      url: await page.url(),
+      ...listed,
+    };
+  }
+
+  if (action === 'save_image') {
+    return await handleSaveImageAction(page, request);
+  }
+
   if (action === 'navigate') {
     await page.goto(request.url);
   } else if (action === 'click') {

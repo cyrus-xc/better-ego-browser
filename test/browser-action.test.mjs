@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { dispatch, readJpegDimensions, readPageMetrics, readPngDimensions } from '../dsh/loopback/browser-action.mjs';
+import { saveVerifiedRasterImage, sniffRasterImage } from '../dsh/loopback/image-utils.mjs';
 
 function makeMinimalJpeg(width, height) {
   // Valid SOI + SOF0 header + EOI enough for magic + dimension parsing
@@ -289,4 +290,185 @@ test('press and type_text route to keyboard.press, keyboard.insertText, and keyb
     ['keyboard.insertText', 'instant text'],
     ['keyboard.type', 'typed text', { delay: 25 }],
   ]);
+});
+
+test('sniffRasterImage accepts PNG/JPEG/WebP/GIF/AVIF and rejects HTML, JS, EXE, SVG, ZIP, and PDF', () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  const jpeg = makeMinimalJpeg(16, 16);
+  const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.alloc(8)]);
+  const gif87 = Buffer.from('GIF87a0000000000');
+  const gif89 = Buffer.from('GIF89a0000000000');
+  const avif = Buffer.concat([Buffer.alloc(4), Buffer.from('ftypavif'), Buffer.alloc(8)]);
+  const avis = Buffer.concat([Buffer.alloc(4), Buffer.from('ftypavis'), Buffer.alloc(8)]);
+
+  assert.deepEqual(sniffRasterImage(png), { ext: '.png', mimeType: 'image/png' });
+  assert.deepEqual(sniffRasterImage(jpeg), { ext: '.jpg', mimeType: 'image/jpeg' });
+  assert.deepEqual(sniffRasterImage(webp), { ext: '.webp', mimeType: 'image/webp' });
+  assert.deepEqual(sniffRasterImage(gif87), { ext: '.gif', mimeType: 'image/gif' });
+  assert.deepEqual(sniffRasterImage(gif89), { ext: '.gif', mimeType: 'image/gif' });
+  assert.deepEqual(sniffRasterImage(avif), { ext: '.avif', mimeType: 'image/avif' });
+  assert.deepEqual(sniffRasterImage(avis), { ext: '.avif', mimeType: 'image/avif' });
+
+  for (const nonRaster of [
+    Buffer.from('<!doctype html><html><body>hi</body></html>'),
+    Buffer.from('console.log("pwned");'),
+    Buffer.from('MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff'),
+    Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
+    Buffer.from('PK\x03\x04\x14\x00\x00\x00\x08\x00000000'),
+    Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj'),
+    Buffer.from('plain text payload'),
+    Buffer.alloc(0),
+    Buffer.from('short'),
+  ]) {
+    assert.equal(sniffRasterImage(nonRaster), null);
+  }
+});
+
+test('saveVerifiedRasterImage derives extension from magic bytes, enforces max size, and auto-suffixes duplicates', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'ego-saveimg-unit-'));
+  try {
+    const jpeg = makeMinimalJpeg(32, 24);
+    // Caller-supplied dangerous or wrong extensions are NEVER trusted
+    const first = await saveVerifiedRasterImage(jpeg, {
+      artifactDir: dir,
+      filename: 'payload.exe',
+      sourceUrl: 'https://cdn.example.com/pic',
+      method: 'cdp-resource',
+    });
+    assert.equal(first.filename, 'payload_exe.jpg');
+    assert.equal(first.mimeType, 'image/jpeg');
+    assert.equal(first.size, jpeg.length);
+    assert.equal(path.dirname(first.path), path.resolve(dir));
+
+    const second = await saveVerifiedRasterImage(jpeg, {
+      artifactDir: dir,
+      filename: 'hero.png',
+      sourceUrl: 'https://cdn.example.com/hero.png',
+      method: 'cdp-resource',
+    });
+    assert.equal(second.filename, 'hero.jpg');
+
+    const dup = await saveVerifiedRasterImage(jpeg, {
+      artifactDir: dir,
+      filename: 'hero',
+      sourceUrl: 'https://cdn.example.com/hero',
+      method: 'cdp-resource',
+    });
+    assert.equal(dup.filename, 'hero-1.jpg');
+
+    // Enforce 25 MiB / custom maxImageBytes cap
+    await assert.rejects(
+      saveVerifiedRasterImage(jpeg, { artifactDir: dir, maxImageBytes: 8, sourceUrl: 'https://example.com/x', method: 'cdp-resource' }),
+      /exceeds maximum allowed size/
+    );
+
+    // Reject HTML payload without creating any file
+    const beforeFiles = await readdir(dir);
+    await assert.rejects(
+      saveVerifiedRasterImage(Buffer.from('<!doctype html><p>not an image</p>'), { artifactDir: dir, sourceUrl: 'https://example.com/', method: 'page-fetch' }),
+      /not a supported raster image/
+    );
+    assert.deepEqual(await readdir(dir), beforeFiles);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('save_image prefers cdp-resource (including childFrames), falls back to page.fetch, and rejects non-image elements', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'ego-dispatch-img-'));
+  const pngBuf = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
+  try {
+    // 1. Nested childFrame cdp-resource succeeds without calling page.fetch
+    let fetchCalled = 0;
+    const { runtime: rtCdp } = createMockRuntime({
+      async cdp(method, params) {
+        if (method === 'Page.getResourceTree') {
+          return {
+            frameTree: {
+              frame: { id: 'main', url: 'https://main.test/' },
+              resources: [],
+              childFrames: [{
+                frame: { id: 'child-1', url: 'https://frame.test/' },
+                resources: [{ url: 'https://cdn.test/photo.png', type: 'Image', mimeType: 'image/png' }],
+              }],
+            },
+          };
+        }
+        if (method === 'Page.getResourceContent' && params.frameId === 'child-1' && params.url === 'https://cdn.test/photo.png') {
+          return { content: pngBuf.toString('base64'), base64Encoded: true };
+        }
+        throw new Error('not found');
+      },
+      async fetch() { fetchCalled++; throw new Error('should not fetch when cdp-resource matches'); },
+    });
+    const res1 = await dispatch({
+      action: 'save_image',
+      spaceId: 5,
+      url: 'https://cdn.test/photo.png',
+      artifactDir: dir,
+      tempDir: dir,
+    }, rtCdp);
+    assert.equal(res1.method, 'cdp-resource');
+    assert.equal(res1.filename, 'photo.png');
+    assert.equal(res1.mimeType, 'image/png');
+    assert.equal(fetchCalled, 0);
+    assert.deepEqual(await readFile(res1.path), pngBuf);
+
+    // 2. Not in Page.getResourceTree -> falls back cleanly to page.fetch
+    const { runtime: rtFetch } = createMockRuntime({
+      async cdp(method) {
+        if (method === 'Page.getResourceTree') return { frameTree: { frame: { id: 'main' }, resources: [] } };
+        throw new Error('not found');
+      },
+      async fetch(_url, opts) {
+        await writeFile(opts.saveAs, pngBuf);
+        return { ok: true, status: 200 };
+      },
+    });
+    const res2 = await dispatch({
+      action: 'save_image',
+      spaceId: 5,
+      url: 'https://main.test/direct-image',
+      filename: 'direct',
+      artifactDir: dir,
+      tempDir: dir,
+    }, rtFetch);
+    assert.equal(res2.method, 'page-fetch');
+    assert.equal(res2.filename, 'direct.png');
+    assert.deepEqual(await readFile(res2.path), pngBuf);
+
+    // 3. Tainted canvas falls back to clipped element PNG screenshot
+    const { runtime: rtCanvas } = createMockRuntime({
+      async evaluate() {
+        return { tag: 'canvas', dataUrl: null, tainted: true, rect: { x: 10, y: 20, width: 100, height: 80 } };
+      },
+      async cdp(method) {
+        if (method === 'Page.captureScreenshot') return { data: pngBuf.toString('base64') };
+        if (method === 'Page.getLayoutMetrics') return { layoutViewport: { clientWidth: 1200 }, cssLayoutViewport: { clientWidth: 1200 } };
+        throw new Error('unexpected cdp');
+      },
+    });
+    const resCanvas = await dispatch({
+      action: 'save_image',
+      spaceId: 5,
+      selector: 'css:#tainted',
+      filename: 'tainted-art',
+      artifactDir: dir,
+      tempDir: dir,
+    }, rtCanvas);
+    assert.equal(resCanvas.method, 'canvas-export');
+    assert.equal(resCanvas.filename, 'tainted-art.png');
+
+    // 4. Non-image/non-canvas selector is rejected cleanly without clicking anything
+    const { calls: btnCalls, runtime: rtBtn } = createMockRuntime({
+      async evaluate() { return { tag: 'button' }; },
+    });
+    await assert.rejects(
+      dispatch({ action: 'save_image', spaceId: 5, selector: 'css:#btn', artifactDir: dir, tempDir: dir }, rtBtn),
+      /must target an <img> or <canvas>/
+    );
+    assert.equal(btnCalls.some(c => c[0] === 'click'), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
