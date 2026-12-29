@@ -211,7 +211,7 @@ test('0.5.0 action shapes remain backward compatible and new optional parameters
   ]) {
     assert.throws(() => validate({ action: 'save_image', spaceId: 2, url: badUrl }), `Expected invalid save_image url to throw: ${badUrl}`);
   }
-  for (const badName of ['../evil', 'a/b', 'a\\b', 'C:\\evil', 'bad\0name', 'bad:name', 'foo.', 'CON', 'CON.png', 'nul.jpg', 'COM1', 'LPT9.webp', '.hidden']) {
+  for (const badName of ['../evil', 'a/b', 'a\\b', 'C:\\evil', 'bad\0name', 'bad:name', 'foo.', 'CON', 'CON.png', 'CON .png', 'nul.jpg', 'COM1', 'LPT9.webp', '.hidden']) {
     assert.throws(() => validate({ action: 'save_image', spaceId: 2, url: 'https://example.com/a.png', filename: badName }), `Expected invalid filename to throw: ${badName}`);
   }
   assert.throws(() => validate({ action: 'download', spaceId: 2, url: 'https://example.com/a.exe' }), /Unsupported action/);

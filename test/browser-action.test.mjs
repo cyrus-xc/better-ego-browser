@@ -292,14 +292,31 @@ test('press and type_text route to keyboard.press, keyboard.insertText, and keyb
   ]);
 });
 
-test('sniffRasterImage accepts PNG/JPEG/WebP/GIF/AVIF and rejects HTML, JS, EXE, SVG, ZIP, and PDF', () => {
+test('sniffRasterImage accepts PNG/JPEG/WebP/GIF/AVIF (incl. mif1+avif) and rejects HTML/SVG polyglots, JS, EXE, ZIP, and PDF', () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
   const jpeg = makeMinimalJpeg(16, 16);
   const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.alloc(8)]);
   const gif87 = Buffer.from('GIF87a0000000000');
   const gif89 = Buffer.from('GIF89a0000000000');
-  const avif = Buffer.concat([Buffer.alloc(4), Buffer.from('ftypavif'), Buffer.alloc(8)]);
-  const avis = Buffer.concat([Buffer.alloc(4), Buffer.from('ftypavis'), Buffer.alloc(8)]);
+
+  const avif = Buffer.alloc(20);
+  avif.writeUInt32BE(20, 0);
+  avif.write('ftypavif', 4, 'ascii');
+  avif.write('mif1', 16, 'ascii');
+
+  const avis = Buffer.alloc(16);
+  avis.writeUInt32BE(16, 0);
+  avis.write('ftypavis', 4, 'ascii');
+
+  const mif1Avif = Buffer.alloc(24);
+  mif1Avif.writeUInt32BE(24, 0);
+  mif1Avif.write('ftypmif1', 4, 'ascii');
+  mif1Avif.write('miafavif', 16, 'ascii');
+
+  const mif1NonAvif = Buffer.alloc(24);
+  mif1NonAvif.writeUInt32BE(24, 0);
+  mif1NonAvif.write('ftypmif1', 4, 'ascii');
+  mif1NonAvif.write('heicmiaf', 16, 'ascii');
 
   assert.deepEqual(sniffRasterImage(png), { ext: '.png', mimeType: 'image/png' });
   assert.deepEqual(sniffRasterImage(jpeg), { ext: '.jpg', mimeType: 'image/jpeg' });
@@ -308,8 +325,13 @@ test('sniffRasterImage accepts PNG/JPEG/WebP/GIF/AVIF and rejects HTML, JS, EXE,
   assert.deepEqual(sniffRasterImage(gif89), { ext: '.gif', mimeType: 'image/gif' });
   assert.deepEqual(sniffRasterImage(avif), { ext: '.avif', mimeType: 'image/avif' });
   assert.deepEqual(sniffRasterImage(avis), { ext: '.avif', mimeType: 'image/avif' });
+  assert.deepEqual(sniffRasterImage(mif1Avif), { ext: '.avif', mimeType: 'image/avif' });
 
   for (const nonRaster of [
+    Buffer.from('<!--ftypavif--><script>alert(1)</script>'),
+    Buffer.from('<svgftypavif xmlns="http://www.w3.org/2000/svg"></svg>'),
+    Buffer.concat([Buffer.alloc(4), Buffer.from('ftypavif'), Buffer.alloc(8)]), // boxSize = 0
+    mif1NonAvif,
     Buffer.from('<!doctype html><html><body>hi</body></html>'),
     Buffer.from('console.log("pwned");'),
     Buffer.from('MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff'),
@@ -468,6 +490,29 @@ test('save_image prefers cdp-resource (including childFrames), falls back to pag
       /must target an <img> or <canvas>/
     );
     assert.equal(btnCalls.some(c => c[0] === 'click'), false);
+
+    // 5. Untrusted DOM <img> src with file://, chrome://, blob:file://, or credentials is blocked before CDP or fetch
+    for (const badDomSrc of [
+      'file:///C:/Users/Public/secret.png',
+      'chrome://resources/images/icon.png',
+      'blob:file:///tmp/x',
+      'http://user:pass@example.com/secret.png',
+      'data:image/svg+xml,<svg></svg>',
+    ]) {
+      let cdpTouched = 0;
+      let fetchTouched = 0;
+      const { runtime: rtBadSrc } = createMockRuntime({
+        async evaluate() { return { tag: 'img', src: badDomSrc, rect: { x: 0, y: 0, width: 10, height: 10 } }; },
+        async cdp() { cdpTouched++; throw new Error('should never touch CDP'); },
+        async fetch() { fetchTouched++; throw new Error('should never touch fetch'); },
+      });
+      await assert.rejects(
+        dispatch({ action: 'save_image', spaceId: 5, selector: 'css:#evil', artifactDir: dir, tempDir: dir }, rtBadSrc),
+        /Only HTTP, HTTPS|Only raster data:image|Only HTTP\/HTTPS blob|Credentials in URLs/
+      );
+      assert.equal(cdpTouched, 0, `CDP should not be called for ${badDomSrc}`);
+      assert.equal(fetchTouched, 0, `fetch should not be called for ${badDomSrc}`);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

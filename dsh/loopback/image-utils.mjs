@@ -31,14 +31,69 @@ export function sniffRasterImage(buf) {
   if (gifSig === 'GIF87a' || gifSig === 'GIF89a') {
     return { ext: '.gif', mimeType: 'image/gif' };
   }
-  // AVIF: ....ftypavif or ....ftypavis
-  if (buf.subarray(4, 8).toString('ascii') === 'ftyp') {
-    const brand = buf.subarray(8, 12).toString('ascii');
-    if (brand === 'avif' || brand === 'avis') {
-      return { ext: '.avif', mimeType: 'image/avif' };
+  // AVIF: valid ISO BMFF ftyp box (boxSize uint32BE >= 16, <= buf.length, multiple of 4)
+  if (buf.length >= 16 && buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const boxSize = buf.readUInt32BE(0);
+    if (boxSize >= 16 && boxSize <= buf.length && boxSize % 4 === 0) {
+      const majorBrand = buf.subarray(8, 12).toString('ascii');
+      if (majorBrand === 'avif' || majorBrand === 'avis') {
+        return { ext: '.avif', mimeType: 'image/avif' };
+      }
+      if (majorBrand === 'mif1' || majorBrand === 'msf1') {
+        for (let offset = 16; offset + 4 <= boxSize; offset += 4) {
+          const brand = buf.subarray(offset, offset + 4).toString('ascii');
+          if (brand === 'avif' || brand === 'avis') {
+            return { ext: '.avif', mimeType: 'image/avif' };
+          }
+        }
+      }
     }
   }
   return null;
+}
+
+export function validateImageSourceUrl(raw, { maxHttpLength = 4096, maxDataLength = null } = {}) {
+  if (typeof raw !== 'string' || !raw.trim()) throw Error('Provide a valid image URL');
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw Error('Provide a valid image URL');
+  }
+  if (!['http:', 'https:', 'blob:', 'data:'].includes(parsed.protocol)) {
+    throw Error('Only HTTP, HTTPS, blob:, and data:image/ URLs are allowed');
+  }
+  if (parsed.username || parsed.password) {
+    throw Error('Credentials in URLs are unsupported');
+  }
+  if (parsed.protocol === 'data:') {
+    if (!/^data:image\/(?!svg\+xml)/i.test(raw)) {
+      throw Error('Only raster data:image/ URLs (PNG, JPEG, WebP, GIF, AVIF) are allowed');
+    }
+    if (maxDataLength !== null && raw.length > maxDataLength) {
+      throw Error(`data:image URL exceeds maximum length of ${maxDataLength} characters`);
+    }
+    return raw;
+  }
+  if (maxHttpLength !== null && raw.length > maxHttpLength) {
+    throw Error(`Image URL exceeds maximum length of ${maxHttpLength} characters`);
+  }
+  if (parsed.protocol === 'blob:') {
+    if (!/^blob:https?:\/\//i.test(raw)) {
+      throw Error('Only HTTP/HTTPS blob: URLs are allowed');
+    }
+    let inner;
+    try {
+      inner = new URL(raw.slice(5));
+    } catch {
+      throw Error('Provide a valid HTTP/HTTPS blob: URL');
+    }
+    if (inner.username || inner.password) {
+      throw Error('Credentials in URLs are unsupported');
+    }
+    return raw;
+  }
+  return parsed.href;
 }
 
 export function validateFilenameStem(raw) {
@@ -54,7 +109,7 @@ export function validateFilenameStem(raw) {
   if (trimmed.endsWith('.')) {
     throw Error('filename must not end with a dot');
   }
-  const baseStem = trimmed.replace(KNOWN_IMAGE_EXT, '').split('.')[0];
+  const baseStem = trimmed.replace(KNOWN_IMAGE_EXT, '').split('.')[0].trim();
   if (!baseStem || WINDOWS_RESERVED_NAME.test(baseStem)) {
     throw Error('filename uses a reserved device name');
   }
@@ -112,6 +167,9 @@ export function parseDataImageUrl(urlString, maxBytes = DEFAULT_MAX_IMAGE_BYTES)
     }
     buffer = Buffer.from(clean, 'base64');
   } else {
+    if (rawPayload.length > maxBytes * 3) {
+      throw new Error(`Image exceeds maximum allowed size of ${maxBytes} bytes`);
+    }
     buffer = Buffer.from(decodeURIComponent(rawPayload), 'utf8');
   }
   if (buffer.length > maxBytes) {

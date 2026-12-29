@@ -10,6 +10,7 @@ import {
   DEFAULT_MAX_IMAGE_BYTES,
   MAX_DATA_IMAGE_URL_LENGTH,
   validateFilenameStem,
+  validateImageSourceUrl,
 } from './image-utils.mjs';
 
 export const ACTIONS = [
@@ -86,38 +87,10 @@ function validatePosition(value) {
 }
 
 function validateSaveImageUrl(raw) {
-  if (typeof raw !== 'string' || !raw.trim()) throw Error('Provide a valid image URL');
-  let parsed;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    throw Error('Provide a valid image URL');
-  }
-  if (!['http:', 'https:', 'blob:', 'data:'].includes(parsed.protocol)) {
-    throw Error('Only HTTP, HTTPS, blob:, and data:image/ URLs are allowed');
-  }
-  if (parsed.username || parsed.password) {
-    throw Error('Credentials in URLs are unsupported');
-  }
-  if (parsed.protocol === 'data:') {
-    if (!/^data:image\/(?!svg\+xml)/i.test(raw)) {
-      throw Error('Only raster data:image/ URLs (PNG, JPEG, WebP, GIF, AVIF) are allowed');
-    }
-    if (raw.length > MAX_DATA_IMAGE_URL_LENGTH) {
-      throw Error(`data:image URL exceeds maximum length of ${MAX_DATA_IMAGE_URL_LENGTH} characters`);
-    }
-    return raw;
-  }
-  if (raw.length > 4096) {
-    throw Error('Image URL exceeds maximum length of 4096 characters');
-  }
-  if (parsed.protocol === 'blob:') {
-    if (!/^blob:https?:\/\//i.test(raw)) {
-      throw Error('Only HTTP/HTTPS blob: URLs are allowed');
-    }
-    return raw;
-  }
-  return parsed.href;
+  return validateImageSourceUrl(raw, {
+    maxHttpLength: 4096,
+    maxDataLength: MAX_DATA_IMAGE_URL_LENGTH,
+  });
 }
 
 export function validate(body) {

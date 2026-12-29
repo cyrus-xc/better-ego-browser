@@ -7,6 +7,7 @@ import {
   DEFAULT_MAX_IMAGE_BYTES,
   parseDataImageUrl,
   saveVerifiedRasterImage,
+  validateImageSourceUrl,
 } from './image-utils.mjs';
 
 function omitUndefined(obj) {
@@ -313,6 +314,12 @@ async function tryReadCdpImageResource(page, url, maxImageBytes) {
     try {
       const res = await page.cdp('Page.getResourceContent', { frameId, url });
       if (typeof res?.content !== 'string' || res.content.length === 0) continue;
+      const estimatedBytes = res.base64Encoded
+        ? Math.floor((res.content.length * 3) / 4)
+        : Buffer.byteLength(res.content, 'utf8');
+      if (estimatedBytes > maxImageBytes) {
+        throw new Error(`Image exceeds maximum allowed size of ${maxImageBytes} bytes`);
+      }
       const buf = Buffer.from(res.content, res.base64Encoded ? 'base64' : 'utf8');
       if (buf.length > maxImageBytes) {
         throw new Error(`Image exceeds maximum allowed size of ${maxImageBytes} bytes`);
@@ -346,7 +353,8 @@ async function fetchImageViaPage(page, url, { tempDir, maxImageBytes, credential
   }
 }
 
-async function saveImageByUrl(page, url, { artifactDir, maxImageBytes, tempDir, filename }) {
+async function saveImageByUrl(page, rawUrl, { artifactDir, maxImageBytes, tempDir, filename }) {
+  const url = validateImageSourceUrl(rawUrl, { maxHttpLength: 4096, maxDataLength: null });
   if (url.startsWith('data:')) {
     const buffer = parseDataImageUrl(url, maxImageBytes);
     return await saveVerifiedRasterImage(buffer, {
