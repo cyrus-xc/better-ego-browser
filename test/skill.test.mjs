@@ -32,13 +32,14 @@ test('/ego-browser resolves to loopback-only instructions with no CLI fallback',
   assert.equal(skill.resourceBase,undefined);
 });
 
-test('main package exports loopback plugin, 0.2.x-0.3.x metadata, locales and icon',async()=>{
+test('main package exports loopback plugin, 0.2.x-0.4.x metadata, locales and icon',async()=>{
   const pkg=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));
   assert.equal(pkg.name,'@cyrusxc5/better-ego-browser');
   assert.equal(pkg.version,'0.6.0');
   assert.equal(pkg.exports['./dsh'],'./dsh/plugin.mjs');
   assert.equal(pkg.engines.dsh,'>=0.2.0-rc.1');
   assert.match(pkg.peerDependencies['@deepseek-ai/dsh-mcp-client'],/>=0\.3\.0-0/);
+  assert.match(pkg.peerDependencies['@deepseek-ai/dsh-mcp-client'],/>=0\.4\.0-0/);
   assert.equal(pkg.icon,'./skills/ego-browser/assets/logo.png');
   assert.equal(pkg.exports['./icon'],'./skills/ego-browser/assets/logo.png');
   assert.equal(pkg.exports['./dsh/icon'],'./skills/ego-browser/assets/logo.png');

@@ -14,7 +14,7 @@ Call the DSH tool `ego_loopback_browser` directly for every browser operation. T
 
 This is the complete DSH browser guide. Start with the tool calls below, including when this Skill was requested as the official `ego-browser` Skill.
 
-## DSH preset modes (0.2.x – 0.3.x)
+## DSH preset modes (0.2.x – 0.4.x)
 
 - **Standard (Native) mode**: call `ego_loopback_browser` directly with JSON arguments. Calls execute in the DSH plugin host with zero approval prompts.
 - **PTC (`run_code`) mode**: `run_code` is the only direct model tool; invoke `await tools.ego_loopback_browser(args)` inside `run_code`. The tool still executes in the DSH plugin host via RPC. Batch sequential actions in one `run_code` program by parsing `JSON.parse(res.content[0].text)` instead of splitting every action into a separate `run_code` call, and pass `screenshot` results to `inspect(...)` so the MCP image attaches cleanly:

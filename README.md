@@ -28,7 +28,7 @@
 
 ## 安装
 
-先安装 [官方的ego lite](https://lite.ego.app/)，完成首次启动，并在需要使用的 profile 中登录网站。支持 DSH `0.2.0-rc.1` – `0.3.x`（以及更新兼容版本）、Node.js 22 或更新版本，以及可用的 macOS 或 Windows 桌面环境。
+先安装 [官方的ego lite](https://lite.ego.app/)，完成首次启动，并在需要使用的 profile 中登录网站。支持 DSH `0.2.0-rc.1` – `0.4.x`（以及更新兼容版本）、Node.js 22 或更新版本，以及可用的 macOS 或 Windows 桌面环境。
 
 ### 从源码安装
 
@@ -91,7 +91,7 @@ dsh plugin --profile desktop add @cyrusxc5/better-ego-browser
 
 `spaces` 提供空间摘要与近期标题，不是完整标签页或全部 URL 清单。任意宿主 JavaScript、原始 CDP、文件上传与任意文件下载暂未开放（仅支持通过 `save_image` 保存经魔数校验的网页位图）；日常浏览体验与完整 CLI 的 API 覆盖范围需区分。
 
-## DSH 模式支持与排查（0.2.x – 0.3.x）
+## DSH 模式支持与排查（0.2.x – 0.4.x）
 
 - **Standard（Native）模式**：模型直接调用 `ego_loopback_browser`，由 DSH 插件宿主通过认证 loopback 执行；在默认的 `workspace-write` + `ask` 下无需任何审批或提权。
 - **PTC（`run_code`）模式**：`run_code` 内通过 `await tools.ego_loopback_browser(...)` 调用，工具本体仍通过 RPC 在非受限插件宿主进程执行（无需提权），可在单次 `run_code` 中合并多个连续步骤并通过 `inspect(...)` 查看截图。

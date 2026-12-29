@@ -26,7 +26,7 @@
 
 ## Installation
 
-Install [official ego lite](https://lite.ego.app/), complete its initial setup, and sign into the websites you need in the appropriate profile. Supports DSH `0.2.0-rc.1` – `0.3.x` (and newer compatible releases) and Node.js 22 or later on macOS and Windows.
+Install [official ego lite](https://lite.ego.app/), complete its initial setup, and sign into the websites you need in the appropriate profile. Supports DSH `0.2.0-rc.1` – `0.4.x` (and newer compatible releases) and Node.js 22 or later on macOS and Windows.
 
 ### Install from source
 
@@ -89,7 +89,7 @@ Each browsing goal uses one isolated space, which is finished on success. Operat
 
 `spaces` returns space summaries and recent titles, not a complete list of tabs or URLs. Arbitrary host JavaScript, raw CDP, file uploads, and arbitrary file downloads are not exposed (only verified webpage raster images can be saved via `save_image`). The everyday browsing experience and the full CLI's API coverage are distinct.
 
-## DSH preset modes & troubleshooting (0.2.x – 0.3.x)
+## DSH preset modes & troubleshooting (0.2.x – 0.4.x)
 
 - **Standard (Native) mode**: the model invokes `ego_loopback_browser` directly in the DSH plugin host over authenticated loopback HTTP — zero approval prompts and zero sandbox escalations under `workspace-write` + `ask`.
 - **PTC (`run_code`) mode**: invoke `await tools.ego_loopback_browser(...)` inside `run_code`. The tool itself still executes in the unconfined plugin host over RPC; sequential actions can be batched in a single `run_code` call and screenshots returned via `inspect(...)`.

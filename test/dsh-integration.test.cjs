@@ -23,7 +23,7 @@ function createDshLoader() {
   return { req, load, hook };
 }
 
-test('DSH compatibility check accepts 0.2.x and 0.3.x versions and peerDependencies match prereleases', {
+test('DSH compatibility check accepts 0.2.x, 0.3.x, and 0.4.x versions and peerDependencies match prereleases', {
   skip: !manifestPath && 'Set DSH_TEST_SDK_MANIFEST to run against the real DSH runtime',
 }, async () => {
   const { req, load, hook } = createDshLoader();
@@ -32,7 +32,7 @@ test('DSH compatibility check accepts 0.2.x and 0.3.x versions and peerDependenc
     const semver = req('semver');
     const runtimeVersion = getDshRuntimeVersion();
 
-    for (const version of ['0.2.0-rc.1', '0.2.2-rc.5', '0.3.0-alpha.1', '0.3.0-rc.4', '0.3.0', runtimeVersion]) {
+    for (const version of ['0.2.0-rc.1', '0.2.2-rc.5', '0.2.3-alpha.1', '0.3.0-alpha.1', '0.3.0-rc.4', '0.3.0', '0.4.0-alpha.1', '0.4.0-rc.2', '0.4.0', runtimeVersion]) {
       assert.equal(
         evaluatePluginCompatibility(pkg, {}, version),
         undefined,
@@ -509,7 +509,10 @@ test('DSH live ego lite E2E cycle exercises Canvas, drag, scroll, overlay force,
         try { fs.unlinkSync(p); } catch {}
       }
     }
-    await new Promise(resolve => fixtureServer.close(resolve));
+    await new Promise(resolve => {
+      fixtureServer.close(resolve);
+      fixtureServer.closeAllConnections?.();
+    });
     await pluginFork.dispose();
     removeRoot();
     await skillHost.dispose();
@@ -695,8 +698,14 @@ test('DSH live ego lite two-origin E2E verifies list_images and security-hardene
     }
     if (prevArtifactEnv === undefined) delete process.env.EGO_LOOPBACK_ARTIFACT_DIR;
     else process.env.EGO_LOOPBACK_ARTIFACT_DIR = prevArtifactEnv;
-    await new Promise(resolve => mainServer.close(resolve));
-    await new Promise(resolve => cdnServer.close(resolve));
+    await new Promise(resolve => {
+      mainServer.close(resolve);
+      mainServer.closeAllConnections?.();
+    });
+    await new Promise(resolve => {
+      cdnServer.close(resolve);
+      cdnServer.closeAllConnections?.();
+    });
     await pluginFork.dispose();
     removeRoot();
     await skillHost.dispose();
