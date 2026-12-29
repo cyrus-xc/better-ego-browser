@@ -1,6 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dispatch, readPageMetrics } from '../dsh/loopback/browser-action.mjs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { dispatch, readJpegDimensions, readPageMetrics, readPngDimensions } from '../dsh/loopback/browser-action.mjs';
+
+function makeMinimalJpeg(width, height) {
+  // Valid SOI + SOF0 header + EOI enough for magic + dimension parsing
+  const buf = Buffer.alloc(15);
+  buf[0] = 0xff; buf[1] = 0xd8; // SOI
+  buf[2] = 0xff; buf[3] = 0xc0; // SOF0
+  buf.writeUInt16BE(9, 4);      // segment length
+  buf[6] = 8;                   // precision
+  buf.writeUInt16BE(height, 7);
+  buf.writeUInt16BE(width, 9);
+  buf[11] = 1;                  // components
+  buf[12] = 0;
+  buf[13] = 0xff; buf[14] = 0xd9; // EOI
+  return buf;
+}
 
 function createMockRuntime(overrides = {}) {
   const calls = [];
@@ -55,7 +73,19 @@ test('readPageMetrics normalizes official w/h/sx/sy/pw/ph and degrades safely wh
   assert.deepEqual(await readPageMetrics({ async info() { throw new Error('unsupported'); } }), {});
 });
 
-test('snapshot, screenshot, click, fill and hover pass optional arguments and include viewport/scroll metrics', async () => {
+test('readJpegDimensions and readPngDimensions parse valid headers and reject invalid buffers', () => {
+  assert.deepEqual(readJpegDimensions(makeMinimalJpeg(1497, 764)), { width: 1497, height: 764 });
+  assert.equal(readJpegDimensions(Buffer.from('not a jpeg')), null);
+
+  const png = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png, 0);
+  png.writeUInt32BE(1200, 16);
+  png.writeUInt32BE(800, 20);
+  assert.deepEqual(readPngDimensions(png), { width: 1200, height: 800 });
+  assert.equal(readPngDimensions(makeMinimalJpeg(10, 10)), null);
+});
+
+test('snapshot, screenshot fallback, click, fill and hover pass optional arguments and include viewport/scroll metrics', async () => {
   const { calls, runtime } = createMockRuntime();
 
   const snapFull = await dispatch({ action: 'snapshot', spaceId: 5, fullPage: true }, runtime);
@@ -63,9 +93,12 @@ test('snapshot, screenshot, click, fill and hover pass optional arguments and in
   assert.deepEqual(snapFull.viewport, { width: 1200, height: 800 });
   assert.deepEqual(snapFull.scroll, { x: 10, y: 250, pageWidth: 1200, pageHeight: 2400 });
 
-  const shot = await dispatch({ action: 'screenshot', spaceId: 5, fullPage: true, artifactPath: 'C:/tmp/a.png' }, runtime);
+  // Without page.cdp, screenshot gracefully falls back to PNG and normalizes .jpg -> .png
+  const shot = await dispatch({ action: 'screenshot', spaceId: 5, fullPage: true, artifactPath: 'C:/tmp/a.jpg' }, runtime);
   assert.deepEqual(shot, {
     path: 'C:/tmp/a.png',
+    format: 'png',
+    mimeType: 'image/png',
     viewport: { width: 1200, height: 800 },
     scroll: { x: 10, y: 250, pageWidth: 1200, pageHeight: 2400 },
   });
@@ -97,6 +130,74 @@ test('snapshot, screenshot, click, fill and hover pass optional arguments and in
     '@3',
     { position: { x: 5, y: 6 }, force: true, timeout: 1500, label: 'hover requested browser element' },
   ]);
+});
+
+test('screenshot uses CDP JPEG with 1/dpr CSS-pixel scale by default, supports explicit PNG, and falls back on CDP error', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'ego-shot-unit-'));
+  try {
+    // 1. Default JPEG capture via CDP with DPR=1.5 -> scale=1/1.5
+    const jpegBuf = makeMinimalJpeg(1200, 800);
+    const cdpCalls = [];
+    const { runtime } = createMockRuntime({
+      async evaluate() { return 1.5; },
+      async cdp(method, params) {
+        cdpCalls.push([method, params]);
+        return { data: jpegBuf.toString('base64') };
+      },
+    });
+    const jpgPath = path.join(dir, 'shot.jpg');
+    const res = await dispatch({ action: 'screenshot', spaceId: 5, artifactPath: jpgPath }, runtime);
+    assert.equal(res.format, 'jpeg');
+    assert.equal(res.mimeType, 'image/jpeg');
+    assert.equal(res.width, 1200);
+    assert.equal(res.height, 800);
+    assert.equal(res.bytes, jpegBuf.length);
+    assert.equal(res.path, jpgPath);
+    assert.deepEqual(await readFile(jpgPath), jpegBuf);
+    assert.deepEqual(cdpCalls, [[
+      'Page.captureScreenshot',
+      {
+        format: 'jpeg',
+        quality: 80,
+        fromSurface: true,
+        captureBeyondViewport: true,
+        clip: { x: 10, y: 250, width: 1200, height: 800, scale: 1 / 1.5 },
+      },
+    ]]);
+
+    // 2. Explicit PNG bypasses CDP completely
+    const cdpCalls2 = [];
+    const { calls: calls2, runtime: rt2 } = createMockRuntime({
+      async cdp(method) { cdpCalls2.push(method); throw new Error('should not call cdp for png'); },
+    });
+    const pngPath = path.join(dir, 'explicit.png');
+    const resPng = await dispatch({ action: 'screenshot', spaceId: 5, format: 'png', artifactPath: pngPath }, rt2);
+    assert.equal(resPng.format, 'png');
+    assert.equal(resPng.mimeType, 'image/png');
+    assert.equal(cdpCalls2.length, 0);
+    assert.deepEqual(calls2.find(c => c[0] === 'screenshot'), ['screenshot', { path: pngPath }]);
+
+    // 3. CDP throwing or returning mismatched dimensions falls back cleanly to PNG (.jpg -> .png)
+    const { calls: calls3, runtime: rt3 } = createMockRuntime({
+      async cdp() { throw new Error('CDP disabled'); },
+    });
+    const resFallback = await dispatch({ action: 'screenshot', spaceId: 5, artifactPath: path.join(dir, 'fallback.jpg') }, rt3);
+    assert.equal(resFallback.format, 'png');
+    assert.equal(resFallback.mimeType, 'image/png');
+    assert.ok(resFallback.path.endsWith('fallback.png'));
+    assert.ok(calls3.some(c => c[0] === 'screenshot'));
+
+    const { calls: calls4, runtime: rt4 } = createMockRuntime({
+      async cdp() { return { data: makeMinimalJpeg(1800, 1200).toString('base64') }; },
+    });
+    const resDimFallback = await dispatch({ action: 'screenshot', spaceId: 5, artifactPath: path.join(dir, 'dim.jpg') }, rt4);
+    assert.equal(resDimFallback.format, 'png');
+    assert.equal(resDimFallback.mimeType, 'image/png');
+    assert.ok(resDimFallback.path.endsWith('dim.png'));
+    assert.ok(calls4.some(c => c[0] === 'screenshot'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('mouse_drag releases mouse button in finally even when drag movement throws', async () => {

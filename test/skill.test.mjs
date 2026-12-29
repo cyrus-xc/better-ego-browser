@@ -20,7 +20,7 @@ test('/ego-browser resolves to loopback-only instructions with no CLI fallback',
   assert.match(skill.content,/S-1-15-2-\*/);
   assert.match(skill.content,/icacls C:\\/);
   assert.match(skill.content,/C:\\Users/);
-  for (const op of ['hover','mouse_click','mouse_move','mouse_drag','mouse_wheel','press','type_text','fullPage']) {
+  for (const op of ['hover','mouse_click','mouse_move','mouse_drag','mouse_wheel','press','type_text','fullPage','format','quality']) {
     assert.match(skill.content,new RegExp('\\b'+op+'\\b'),`Expected SKILL.md to document ${op}`);
   }
   assert.match(skill.content,/intercepts pointer events/);
@@ -66,4 +66,5 @@ test('main package exports loopback plugin, 0.2.x-0.3.x metadata, locales and ic
   assert.doesNotMatch(plugin,/registerProvider/);
   assert.match(plugin,/\['tools', 'skills', 'agents'\]/);
   assert.match(plugin,/host:\s*'independent'/);
+  assert.match(plugin,/result\.mimeType/);
 });

@@ -1,6 +1,50 @@
 // Imported by the installed official ego-browser runtime (or unit tests with mock runtime).
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
 function omitUndefined(obj) {
   return Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined));
+}
+
+export function readPngDimensions(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 24) return null;
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  for (let i = 0; i < 8; i++) {
+    if (buf[i] !== sig[i]) return null;
+  }
+  const width = buf.readUInt32BE(16);
+  const height = buf.readUInt32BE(20);
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+export function readJpegDimensions(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 4) return null;
+  if (buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) return null;
+  let offset = 2;
+  while (offset + 1 < buf.length) {
+    if (buf[offset] !== 0xff) break;
+    while (offset < buf.length && buf[offset] === 0xff) offset++;
+    if (offset >= buf.length) break;
+    const marker = buf[offset++];
+    if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
+      continue;
+    }
+    if (offset + 2 > buf.length) break;
+    const length = buf.readUInt16BE(offset);
+    if (length < 2 || offset + length > buf.length) break;
+    const isSof =
+      (marker >= 0xc0 && marker <= 0xc3) ||
+      (marker >= 0xc5 && marker <= 0xc7) ||
+      (marker >= 0xc9 && marker <= 0xcb) ||
+      (marker >= 0xcd && marker <= 0xcf);
+    if (isSof && length >= 7) {
+      const height = buf.readUInt16BE(offset + 3);
+      const width = buf.readUInt16BE(offset + 5);
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    offset += length;
+  }
+  return null;
 }
 
 export async function readPageMetrics(page) {
@@ -34,6 +78,80 @@ export async function readPageMetrics(page) {
   } catch {
     return {};
   }
+}
+
+async function readDevicePixelRatio(page) {
+  if (typeof page?.evaluate === 'function') {
+    try {
+      const dpr = await page.evaluate(() => window.devicePixelRatio);
+      if (typeof dpr === 'number' && Number.isFinite(dpr) && dpr > 0) return dpr;
+    } catch {
+      // Fall back to CDP layout metrics if page evaluation is unavailable.
+    }
+  }
+  if (typeof page?.cdp === 'function') {
+    try {
+      const lm = await page.cdp('Page.getLayoutMetrics');
+      const physW = lm?.layoutViewport?.clientWidth;
+      const cssW = lm?.cssLayoutViewport?.clientWidth;
+      if (Number.isFinite(physW) && Number.isFinite(cssW) && physW > 0 && cssW > 0) {
+        return physW / cssW;
+      }
+    } catch {
+      // Fall back to 1 when layout metrics are unavailable.
+    }
+  }
+  return 1;
+}
+
+async function captureJpegScreenshot(page, { artifactPath, fullPage, quality, metrics }) {
+  if (typeof page?.cdp !== 'function') return null;
+  if (!metrics.viewport || metrics.viewport.width <= 0 || metrics.viewport.height <= 0) return null;
+
+  const clipX = fullPage ? 0 : (metrics.scroll?.x ?? 0);
+  const clipY = fullPage ? 0 : (metrics.scroll?.y ?? 0);
+  const targetWidth = fullPage ? (metrics.scroll?.pageWidth ?? metrics.viewport.width) : metrics.viewport.width;
+  const targetHeight = fullPage ? (metrics.scroll?.pageHeight ?? metrics.viewport.height) : metrics.viewport.height;
+  if (!Number.isFinite(targetWidth) || !Number.isFinite(targetHeight) || targetWidth <= 0 || targetHeight <= 0) {
+    return null;
+  }
+
+  const dpr = await readDevicePixelRatio(page);
+  const captured = await page.cdp('Page.captureScreenshot', {
+    format: 'jpeg',
+    quality,
+    fromSurface: true,
+    captureBeyondViewport: true,
+    clip: {
+      x: clipX,
+      y: clipY,
+      width: targetWidth,
+      height: targetHeight,
+      scale: 1 / dpr,
+    },
+  });
+  if (typeof captured?.data !== 'string' || captured.data.length === 0) return null;
+
+  const buf = Buffer.from(captured.data, 'base64');
+  const dims = readJpegDimensions(buf);
+  if (!dims) return null;
+  if (Math.abs(dims.width - Math.round(targetWidth)) > 1 || Math.abs(dims.height - Math.round(targetHeight)) > 1) {
+    return null;
+  }
+
+  if (typeof artifactPath === 'string' && artifactPath.length > 0) {
+    await mkdir(path.dirname(artifactPath), { recursive: true });
+    await writeFile(artifactPath, buf);
+  }
+  return {
+    path: artifactPath,
+    format: 'jpeg',
+    mimeType: 'image/jpeg',
+    width: dims.width,
+    height: dims.height,
+    bytes: buf.length,
+    ...metrics,
+  };
 }
 
 async function syncMouseToHoveredElement(page) {
@@ -164,12 +282,47 @@ export async function dispatch(request, runtime) {
       await page.keyboard.insertText(request.text);
     }
   } else if (action === 'screenshot') {
+    const metrics = await readPageMetrics(page);
+    const requestedFormat = request.format ?? 'jpeg';
+    if (requestedFormat === 'jpeg') {
+      try {
+        const jpeg = await captureJpegScreenshot(page, {
+          artifactPath: request.artifactPath,
+          fullPage: Boolean(request.fullPage),
+          quality: request.quality ?? 80,
+          metrics,
+        });
+        if (jpeg) return jpeg;
+      } catch {
+        // Fall back gracefully to official PNG screenshot if CDP JPEG capture is unavailable.
+      }
+    }
+    const pngPath = typeof request.artifactPath === 'string'
+      ? request.artifactPath.replace(/\.jpe?g$/i, '.png')
+      : request.artifactPath;
     const shotPath = await page.screenshot(omitUndefined({
-      path: request.artifactPath,
+      path: pngPath,
       fullPage: request.fullPage,
     }));
-    const metrics = await readPageMetrics(page);
-    return { path: shotPath, ...metrics };
+    let pngDims = null;
+    let pngBytes;
+    if (typeof shotPath === 'string') {
+      try {
+        const buf = await readFile(shotPath);
+        pngBytes = buf.length;
+        pngDims = readPngDimensions(buf);
+      } catch {
+        // Mock runtimes may not write a file on disk.
+      }
+    }
+    return {
+      path: shotPath,
+      format: 'png',
+      mimeType: 'image/png',
+      ...(pngDims ? { width: pngDims.width, height: pngDims.height } : {}),
+      ...(pngBytes !== undefined ? { bytes: pngBytes } : {}),
+      ...metrics,
+    };
   } else if (action !== 'snapshot') {
     throw new Error('Unsupported browser operation');
   }

@@ -1,5 +1,5 @@
 import {registerEgoBrowserSkill} from './skill.mjs';
-import { startBridge, requestBridge, ACTIONS, BUTTONS } from './loopback/server.mjs';
+import { startBridge, requestBridge, ACTIONS, BUTTONS, IMAGE_FORMATS } from './loopback/server.mjs';
 export const name = 'ego';
 export const inject = ['tools', 'skills', 'agents'];
 export async function apply(ctx) {
@@ -39,6 +39,8 @@ export async function apply(ctx) {
         force:{type:'boolean',description:'Bypass pointer-interception checks for click, hover, or mouse_wheel with selector.'},
         timeout:{type:'integer',description:'Element wait timeout in ms (100–30000) for click, fill, hover, or mouse_wheel with selector.'},
         fullPage:{type:'boolean',description:'Capture the full scrollable page for snapshot or screenshot.'},
+        format:{type:'string',enum:IMAGE_FORMATS,description:'Screenshot image format: jpeg (default, compact 1:1 CSS-pixel capture) or png (lossless).'},
+        quality:{type:'integer',description:'JPEG quality (40–95, default 80) for screenshot when format is jpeg.'},
       },
       required:['action'],
       additionalProperties:false,
@@ -46,7 +48,7 @@ export async function apply(ctx) {
     async call(args, execution) {
       const result = await requestBridge(bridge,args,execution.signal);
       const {image,...metadata}=result;
-      return {content:[{type:'text',text:JSON.stringify(metadata)},...(image?[{type:'image',data:image,mimeType:'image/png'}]:[])]};
+      return {content:[{type:'text',text:JSON.stringify(metadata)},...(image?[{type:'image',data:image,mimeType:result.mimeType||'image/png'}]:[])]};
     }
   }), { host: 'independent' });
   ctx.effect(() => ctx.tools.register(tool));

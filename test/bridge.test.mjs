@@ -71,7 +71,16 @@ test('0.5.0 action shapes remain backward compatible and new optional parameters
   assert.deepEqual(validate({ action: 'snapshot', spaceId: 1, fullPage: true }), { action: 'snapshot', spaceId: 1, fullPage: true });
   assert.throws(() => validate({ action: 'snapshot', spaceId: 1, fullPage: 'yes' }), /fullPage/);
   assert.deepEqual(validate({ action: 'screenshot', spaceId: 1, fullPage: false }), { action: 'screenshot', spaceId: 1, fullPage: false });
+  assert.deepEqual(validate({ action: 'screenshot', spaceId: 1, format: 'jpeg', quality: 80 }), { action: 'screenshot', spaceId: 1, format: 'jpeg', quality: 80 });
+  assert.deepEqual(validate({ action: 'screenshot', spaceId: 1, quality: 40 }), { action: 'screenshot', spaceId: 1, quality: 40 });
+  assert.deepEqual(validate({ action: 'screenshot', spaceId: 1, quality: 95 }), { action: 'screenshot', spaceId: 1, quality: 95 });
+  assert.deepEqual(validate({ action: 'screenshot', spaceId: 1, format: 'png', fullPage: true }), { action: 'screenshot', spaceId: 1, format: 'png', fullPage: true });
   assert.throws(() => validate({ action: 'screenshot', spaceId: 1, fullPage: 1 }), /fullPage/);
+  assert.throws(() => validate({ action: 'screenshot', spaceId: 1, format: 'webp' }), /format/);
+  assert.throws(() => validate({ action: 'screenshot', spaceId: 1, quality: 39 }), /quality/);
+  assert.throws(() => validate({ action: 'screenshot', spaceId: 1, quality: 96 }), /quality/);
+  assert.throws(() => validate({ action: 'screenshot', spaceId: 1, quality: 80.5 }), /quality/);
+  assert.throws(() => validate({ action: 'screenshot', spaceId: 1, format: 'png', quality: 80 }), /only supported for jpeg/);
 
   assert.deepEqual(
     validate({

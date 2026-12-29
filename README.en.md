@@ -79,7 +79,7 @@ No manual HTTP address, port, or authentication token configuration is needed. S
 | Click (with optional `position`/`force`/`button`/`clickCount`/`delay`/`timeout`), hover, and fill forms | `click`, `hover`, `fill` |
 | Canvas / map / game coordinate mouse clicks, moves, atomic drags, and wheel scrolling | `mouse_click`, `mouse_move`, `mouse_drag`, `mouse_wheel` |
 | Keyboard shortcuts and focused text input | `press`, `type_text` |
-| Capture page screenshots (with optional `fullPage` and CSS-pixel `viewport`/`scroll` metrics) | `screenshot` |
+| Capture page screenshots (compact 1:1 CSS-pixel JPEG by default; optional `format: "png"`, `quality`, `fullPage`) | `screenshot` |
 | Create and finish isolated task spaces | `create`, `finish` |
 | Check the browser connection | `health` |
 

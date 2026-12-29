@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const os = require('node:os');
 const { createRequire, registerHooks } = require('node:module');
 const { pathToFileURL } = require('node:url');
 const fs = require('node:fs');
@@ -149,6 +150,7 @@ test('DSH ToolsService registers ego_loopback_browser in Native and PTC registri
       '"health"', '"hover"', '"mouse_click"', '"mouse_move"', '"mouse_drag"',
       '"mouse_wheel"', '"press"', '"type_text"', '"screenshot"',
       'toX?:', 'deltaY?:', 'position?:', 'force?:', 'fullPage?:', 'key?:',
+      'format?:', 'quality?:',
     ]) {
       assert.ok(sdkText.includes(token), `Expected PTC SDK declaration to include ${token}`);
     }
@@ -207,8 +209,16 @@ const TEST_PAGE_HTML = `<!doctype html>
 <script>
   const canvas = document.getElementById('board');
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#dde9ff';
+  const grad = ctx.createLinearGradient(0, 0, 400, 200);
+  grad.addColorStop(0, '#2a5298');
+  grad.addColorStop(0.5, '#f7971e');
+  grad.addColorStop(1, '#1e3c72');
+  ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 400, 200);
+  for (let i = 0; i < 60; i++) {
+    ctx.fillStyle = 'hsl(' + ((i * 29) % 360) + ', 75%, 52%)';
+    ctx.fillRect((i * 37) % 360, (i * 23) % 160, 32, 32);
+  }
   const canvasLog = document.getElementById('canvas-log');
   const events = [];
   let dragStart = null;
@@ -277,8 +287,10 @@ test('DSH live ego lite E2E cycle exercises Canvas, drag, scroll, overlay force,
   const { ToolsService } = await load('@deepseek-ai/dsh-tools');
   const { NativeToolRegistry } = await load('@deepseek-ai/dsh-tool-registry-native');
   const { SkillRegistry } = await load('@deepseek-ai/dsh-skill');
+  const { LocalAttachmentStore } = await load('@deepseek-ai/dsh-attachment-local');
   const plugin = await import('../dsh/plugin.mjs');
 
+  const tmpAttachHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ego-dsh-attach-'));
   // Local test fixture server on 127.0.0.1
   const fixtureServer = http.createServer((_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -291,10 +303,16 @@ test('DSH live ego lite E2E cycle exercises Canvas, drag, scroll, overlay force,
   let createdSpaceId;
   const screenshotPaths = [];
   const gates = [];
+  const fakeVisionAgent = {
+    id: 'e2e-vision-agent',
+    options: { provider: 'e2e-provider', model: 'e2e-vision-model' },
+    session: { id: 'e2e-session', requestHeader() { return undefined; } },
+  };
 
   const invokeRaw = async (id, args) => {
     const batch = await world.tools.execute({
       calls: [{ type: 'tool_call', id, name: 'ego_loopback_browser', arguments: JSON.stringify(args) }],
+      agent: fakeVisionAgent,
       signal: AbortSignal.timeout(45000),
     });
     return batch.results[0].result;
@@ -309,8 +327,11 @@ test('DSH live ego lite E2E cycle exercises Canvas, drag, scroll, overlay force,
 
   world.provide('systemPrompt', { tools() { return () => {}; } });
   world.provide('agents', { list() { return []; } });
+  world.provide('llm', { async resolveModelInfo() { return { inputModalities: ['text', 'image'] }; } });
+  const attachHost = world.plugin(LocalAttachmentStore, { dshHome: tmpAttachHome });
   const toolsHost = world.plugin(ToolsService);
   const skillHost = world.plugin(SkillRegistry);
+  await attachHost;
   await toolsHost;
   await skillHost;
   world.on('tools/pre-execute', async (_exec, next) => {
@@ -342,15 +363,44 @@ test('DSH live ego lite E2E cycle exercises Canvas, drag, scroll, overlay force,
     assert.equal(nav.data.scroll?.y, 0);
     assert.ok(nav.data.scroll?.pageHeight >= 2000, 'Expected tall pageHeight in scroll metrics');
 
-    // 2. Screenshot includes viewport/scroll + canonical PNG MCP image block
-    const shot = await invoke('e2e_shot', { action: 'screenshot', spaceId: createdSpaceId });
-    assert.ok(typeof shot.data.path === 'string' && fs.existsSync(shot.data.path));
-    screenshotPaths.push(shot.data.path);
-    assert.ok(shot.data.viewport?.width > 0 && shot.data.viewport?.height > 0);
-    const pngBytes = fs.readFileSync(shot.data.path);
-    assert.deepEqual([...pngBytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const mcpImage = shot.result.value?.content?.find(b => b?.type === 'image');
-    assert.ok(mcpImage && mcpImage.mimeType === 'image/png' && typeof mcpImage.data === 'string' && mcpImage.data.length > 100);
+    // 2. Default screenshot returns exact 1:1 CSS-pixel JPEG ingested cleanly into DSH ctx.attachments
+    const shotJpeg = await invoke('e2e_shot_jpeg', { action: 'screenshot', spaceId: createdSpaceId });
+    assert.ok(typeof shotJpeg.data.path === 'string' && shotJpeg.data.path.endsWith('.jpg') && fs.existsSync(shotJpeg.data.path));
+    screenshotPaths.push(shotJpeg.data.path);
+    assert.equal(shotJpeg.data.format, 'jpeg');
+    assert.equal(shotJpeg.data.mimeType, 'image/jpeg');
+    assert.equal(shotJpeg.data.width, shotJpeg.data.viewport.width, 'JPEG width must match CSS viewport width 1:1');
+    assert.equal(shotJpeg.data.height, shotJpeg.data.viewport.height, 'JPEG height must match CSS viewport height 1:1');
+    const jpegBytes = fs.readFileSync(shotJpeg.data.path);
+    assert.deepEqual([...jpegBytes.subarray(0, 3)], [0xff, 0xd8, 0xff], 'Expected JPEG magic bytes');
+    const jpegAttachBlock = shotJpeg.result.content.find(b => b?.type === 'image' && b.attachment);
+    assert.ok(jpegAttachBlock, `Expected DSH ctx.attachments image block for JPEG: ${JSON.stringify(shotJpeg.result.content)}`);
+    assert.equal(jpegAttachBlock.attachment.mediaType, 'image/jpeg');
+    assert.equal(jpegAttachBlock.attachment.width, shotJpeg.data.viewport.width);
+    assert.equal(jpegAttachBlock.attachment.height, shotJpeg.data.viewport.height);
+
+    // 2b. Explicit format: 'png' returns valid lossless PNG with identical CSS-pixel dimensions & larger size than JPEG
+    const shotPng = await invoke('e2e_shot_png', { action: 'screenshot', spaceId: createdSpaceId, format: 'png' });
+    assert.ok(typeof shotPng.data.path === 'string' && shotPng.data.path.endsWith('.png') && fs.existsSync(shotPng.data.path));
+    screenshotPaths.push(shotPng.data.path);
+    assert.equal(shotPng.data.format, 'png');
+    assert.equal(shotPng.data.mimeType, 'image/png');
+    assert.equal(shotPng.data.width, shotPng.data.viewport.width, 'PNG width must match CSS viewport width 1:1');
+    assert.equal(shotPng.data.height, shotPng.data.viewport.height, 'PNG height must match CSS viewport height 1:1');
+    const pngBytes = fs.readFileSync(shotPng.data.path);
+    assert.deepEqual([...pngBytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'Expected PNG magic bytes');
+    const pngAttachBlock = shotPng.result.content.find(b => b?.type === 'image' && b.attachment);
+    assert.ok(pngAttachBlock, `Expected DSH ctx.attachments image block for PNG: ${JSON.stringify(shotPng.result.content)}`);
+    assert.equal(pngAttachBlock.attachment.mediaType, 'image/png');
+    assert.equal(pngAttachBlock.attachment.width, shotPng.data.viewport.width);
+    assert.equal(pngAttachBlock.attachment.height, shotPng.data.viewport.height);
+    assert.ok(jpegBytes.length < pngBytes.length, `Expected JPEG (${jpegBytes.length}B) < PNG (${pngBytes.length}B)`);
+    console.log('E2E_SCREENSHOT_BENCHMARK=' + JSON.stringify({
+      viewport: shotJpeg.data.viewport,
+      jpeg: { width: shotJpeg.data.width, height: shotJpeg.data.height, bytes: jpegBytes.length, attachMediaType: jpegAttachBlock.attachment.mediaType },
+      png: { width: shotPng.data.width, height: shotPng.data.height, bytes: pngBytes.length, attachMediaType: pngAttachBlock.attachment.mediaType },
+      reductionPct: Number(((1 - jpegBytes.length / pngBytes.length) * 100).toFixed(1)),
+    }));
 
     // 3. Full-page snapshot reaches below-the-fold marker
     const fullSnap = await invoke('e2e_fullsnap', { action: 'snapshot', spaceId: createdSpaceId, fullPage: true });
@@ -421,6 +471,13 @@ test('DSH live ego lite E2E cycle exercises Canvas, drag, scroll, overlay force,
     });
     assert.ok(pageWheel.data.scroll?.y > 0, `Expected page scroll.y > 0, got ${JSON.stringify(pageWheel.data.scroll)}`);
 
+    const shotScrolled = await invoke('e2e_shot_scrolled', { action: 'screenshot', spaceId: createdSpaceId });
+    assert.ok(typeof shotScrolled.data.path === 'string' && shotScrolled.data.path.endsWith('.jpg') && fs.existsSync(shotScrolled.data.path));
+    screenshotPaths.push(shotScrolled.data.path);
+    assert.equal(shotScrolled.data.format, 'jpeg');
+    assert.equal(shotScrolled.data.width, shotScrolled.data.viewport.width);
+    assert.equal(shotScrolled.data.height, shotScrolled.data.viewport.height);
+
     // 8. Keyboard: press('Escape') on page, then focus input, type_text (insertText + delay>0), and press('ArrowDown')
     const esc = await invoke('e2e_press_esc', { action: 'press', spaceId: createdSpaceId, key: 'Escape' });
     assert.match(esc.data.snapshot, /Key:"\s+"Escape"/);
@@ -455,6 +512,10 @@ test('DSH live ego lite E2E cycle exercises Canvas, drag, scroll, overlay force,
     removeRoot();
     await skillHost.dispose();
     await toolsHost.dispose();
+    await attachHost.dispose();
     hook.deregister();
+    try {
+      fs.rmSync(tmpAttachHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {}
   }
 });

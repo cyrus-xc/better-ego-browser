@@ -27,6 +27,7 @@ export const ACTIONS = [
 ];
 
 export const BUTTONS = ['left', 'middle', 'right'];
+export const IMAGE_FORMATS = ['jpeg', 'png'];
 
 const pluginVersion = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
 
@@ -104,9 +105,24 @@ export function validate(body) {
     return pick;
   }
 
-  if (body.action === 'snapshot' || body.action === 'screenshot') {
+  if (body.action === 'snapshot') {
     if (body.fullPage !== undefined) {
       pick.fullPage = validateBoolean(body.fullPage, 'fullPage must be a boolean');
+    }
+    return pick;
+  }
+
+  if (body.action === 'screenshot') {
+    if (body.fullPage !== undefined) {
+      pick.fullPage = validateBoolean(body.fullPage, 'fullPage must be a boolean');
+    }
+    if (body.format !== undefined) {
+      if (!IMAGE_FORMATS.includes(body.format)) throw Error('format must be jpeg or png');
+      pick.format = body.format;
+    }
+    if (body.quality !== undefined) {
+      if ((pick.format ?? 'jpeg') === 'png') throw Error('quality is only supported for jpeg screenshots');
+      pick.quality = intInRange(body.quality, 40, 95, 'quality must be an integer between 40 and 95');
     }
     return pick;
   }
@@ -223,7 +239,8 @@ export async function runOfficial(request, { cli, signal, artifactDir }) {
     const payload = { ...request };
     if (request.action === 'screenshot') {
       await mkdir(artifactDir, { recursive: true });
-      payload.artifactPath = path.join(artifactDir, randomBytes(12).toString('hex') + '.png');
+      const ext = request.format === 'png' ? '.png' : '.jpg';
+      payload.artifactPath = path.join(artifactDir, randomBytes(12).toString('hex') + ext);
     }
     const script = path.join(dir, 'round.mjs');
     const resultFile = path.join(dir, 'result.json');
@@ -242,7 +259,13 @@ export async function runOfficial(request, { cli, signal, artifactDir }) {
     const reply = JSON.parse(await readFile(resultFile,'utf8'));
     if (!reply.ok) throw Error(reply.error);
     const result = reply.result;
-    if (request.action === 'screenshot') result.image = (await readFile(payload.artifactPath)).toString('base64');
+    if (request.action === 'screenshot') {
+      const artifactPath = result.path || payload.artifactPath;
+      const buf = await readFile(artifactPath);
+      result.image = buf.toString('base64');
+      result.mimeType = result.mimeType || (artifactPath.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
+      if (result.bytes === undefined) result.bytes = buf.length;
+    }
     return result;
   } finally { await rm(dir, { recursive: true, force: true }); }
 }

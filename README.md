@@ -81,7 +81,7 @@ dsh plugin --profile desktop add @cyrusxc5/better-ego-browser
 | 点击（支持 `position`/`force`/`button`/`clickCount`/`delay`/`timeout`）、悬停与填写表单 | `click`、`hover`、`fill` |
 | Canvas / 地图 / 游戏坐标鼠标点击、移动、拖拽与滚轮滚动 | `mouse_click`、`mouse_move`、`mouse_drag`、`mouse_wheel` |
 | 按键/快捷键与焦点文本输入 | `press`、`type_text` |
-| 获取页面截图（支持 `fullPage` 及 CSS 像素 `viewport`/`scroll` 信息） | `screenshot` |
+| 获取页面截图（默认 1:1 CSS 像素 JPEG，可选 `format: "png"`、`quality`、`fullPage`） | `screenshot` |
 | 创建、结束独立任务空间 | `create`、`finish` |
 | 检查浏览器连接 | `health` |
 
